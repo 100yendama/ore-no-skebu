@@ -48,7 +48,7 @@ TL.Engine = class Engine {
     switch (ev.type) {
       case 'init': {
         this.width = ev.width; this.height = ev.height; this.bg = ev.bg || '#ffffff';
-        if (this.render) this.scratch = TL.makeCanvas(this.width, this.height);
+        if (this.render) this.scratch = TL.makeCanvas(this.width, this.height, true);
         this._newLayer(ev.layer.id, ev.layer.name);
         this.order.push(ev.layer.id);
         return { layers: [ev.layer.id], structure: true };

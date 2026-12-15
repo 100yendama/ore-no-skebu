@@ -63,9 +63,7 @@ await setSlider('#taper-out', 0);
 await page.screenshot({ path: 'out/e2e/taper-rail-rough.png', clip: { x: 0, y: 48, width: 140, height: 420 } });
 
 // 再読み込み後も同じ線
-await page.reload();
-await page.waitForSelector('#gallery:not([hidden])');
-await page.click('.card-open');
+await page.reload(); // 開いていた作品がそのまま開く
 await page.waitForSelector('#editor:not([hidden])'); await page.waitForTimeout(500);
 const re = await measure('layer');
 let diff2 = 0; for (let i = 0; i < re.alpha.length; i++) if (Math.abs(re.alpha[i] - fin.alpha[i]) > 8) diff2++;

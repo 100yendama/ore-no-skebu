@@ -113,18 +113,39 @@ await step('消しゴムで下のレイヤーを消す', async () => {
 await page.waitForTimeout(400);
 await page.screenshot({ path: OUT + '02-editor.png' });
 
-await step('リロードしても同じ絵が復元される', async () => {
+await step('リロードすると開いていた絵がそのまま開き、同じ絵が復元される', async () => {
   const before = await page.locator('#process-meta').textContent();
+  const name = await page.inputValue('#doc-title');
   await page.waitForTimeout(1800); // メタ保存のデバウンス待ち
   await page.reload();
-  await page.waitForSelector('#gallery:not([hidden])');
-  await page.screenshot({ path: OUT + '03-gallery.png' });
-  await page.click('.card-open');
   await page.waitForSelector('#editor:not([hidden])');
   await page.waitForTimeout(400);
   const after = await page.locator('#process-meta').textContent();
   if (before !== after) throw new Error(`メタ情報が変わった: ${before} → ${after}`);
+  if (await page.inputValue('#doc-title') !== name) throw new Error('別の作品が開いた');
   await page.screenshot({ path: OUT + '04-reopened.png' });
+});
+await step('作品一覧に戻ってリロードすると一覧のまま', async () => {
+  await page.click('#btn-back');
+  await page.waitForSelector('#gallery:not([hidden])');
+  await page.reload();
+  await page.waitForSelector('#gallery:not([hidden])');
+  await page.waitForTimeout(300);
+  if (!(await page.isHidden('#editor'))) throw new Error('作品が開いてしまった');
+  await page.screenshot({ path: OUT + '03-gallery.png' });
+  await page.click('.card-open');
+  await page.waitForSelector('#editor:not([hidden])');
+  await page.waitForTimeout(400);
+});
+await step('削除済みの作品の URL を開くと一覧になる', async () => {
+  const url = page.url().split('#')[0] + '#no-such-doc';
+  await page.goto(url);
+  await page.reload(); // # だけ変えても読み込み直されないので明示的に
+  await page.waitForSelector('#gallery:not([hidden])');
+  if (page.url().includes('#')) throw new Error('URL に作品 ID が残っている');
+  await page.click('.card-open');
+  await page.waitForSelector('#editor:not([hidden])');
+  await page.waitForTimeout(400);
 });
 
 await step('タイムラプスを開いて途中を表示', async () => {

@@ -35,10 +35,10 @@ TL.CanvasView = class CanvasView {
 
   setEngine(engine) {
     this.engine = engine;
-    this.live = TL.makeCanvas(engine.width, engine.height);    // 単色マスク
-    this.preview = TL.makeCanvas(engine.width, engine.height); // 紙目適用済み
+    this.live = TL.makeCanvas(engine.width, engine.height, true);    // 単色マスク
+    this.preview = TL.makeCanvas(engine.width, engine.height, true); // 紙目適用済み
     this.work = TL.makeCanvas(engine.width, engine.height);    // 消しゴム用のレイヤー作業コピー
-    this.tail = TL.makeCanvas(engine.width, engine.height);    // 抜きのかかる末尾（毎フレーム描き直す）
+    this.tail = TL.makeCanvas(engine.width, engine.height, true);    // 抜きのかかる末尾（毎フレーム描き直す）
     this.sel.ids = []; this.sel.lasso = null; this.sel.drag = null; this.overrides = null; this.sel.ver = -1;
     this.fit();
   }
@@ -122,7 +122,7 @@ TL.CanvasView = class CanvasView {
     const st = this.stroke;
     if (!st || !st.started) return null;
     if (st.erase) return { layerId: st.layer, work: this.work };
-    return { layerId: st.layer, canvas: this.preview, opacity: st.opacity };
+    return { layerId: st.layer, canvas: this.preview, opacity: st.brush.soft ? 1 : st.opacity }; // ふんわりは濃さを丸ごとに掛け済み
   }
 
   // ---- 入力 ----
@@ -301,7 +301,7 @@ TL.CanvasView = class CanvasView {
     this.stroke = {
       id: e.pointerId, layer: layer.id, brushId: tool.brush, brush, erase: !!brush.erase,
       color: tool.color, size: tool.size, opacity: tool.opacity,
-      t0: Date.now(), ts0: e.timeStamp, pts: [], stamper: new TL.brushes.Stamper(),
+      t0: Date.now(), ts0: e.timeStamp, pts: [], stamper: TL.brushes.Stamper.for(brush),
       sx: x, sy: y, sp: this._pressure(e), started: false, box: null,
       taper, cum: [], committed: 0, tailBox: null,
     };
@@ -348,7 +348,7 @@ TL.CanvasView = class CanvasView {
     st.cum.push(np > 1 ? st.cum[np - 2] + Math.hypot(x - st.pts[np * 4 - 8], y - st.pts[np * 4 - 7]) : 0);
     // 終点からの距離が抜きの長さ以上になった点は、もう太さが変わらないので確定させる
     const outLen = st.taper ? st.taper[1] : 0, total = st.cum[np - 1];
-    const seg = new Path2D();
+    const seg = st.brush.soft ? [] : new Path2D();
     let fed = false;
     while (st.committed < np && total - st.cum[st.committed] >= outLen) {
       const i = st.committed++;
@@ -358,8 +358,8 @@ TL.CanvasView = class CanvasView {
     }
     if (fed) {
       const ctx = this.live.getContext('2d');
-      ctx.fillStyle = st.erase ? '#000' : st.color;
-      ctx.fill(seg);
+      if (st.brush.soft) TL.brushes.stampDabs(ctx, seg, st.color, st.opacity);
+      else { ctx.fillStyle = st.erase ? '#000' : st.color; ctx.fill(seg); }
     }
     const px = st.started ? st.lastX : x, py = st.started ? st.lastY : y;
     st.started = true; st.lastX = x; st.lastY = y;
@@ -377,7 +377,7 @@ TL.CanvasView = class CanvasView {
     st.tailBox = null;
     const n = st.pts.length / 4;
     if (st.committed >= n) return { box: null, path: null };
-    const total = st.cum[n - 1], stp = st.stamper.clone(), path = new Path2D();
+    const total = st.cum[n - 1], stp = st.stamper.clone(), path = st.brush.soft ? [] : new Path2D();
     stp.bbox = [Infinity, Infinity, -Infinity, -Infinity];
     for (let i = st.committed; i < n; i++) {
       const r = TL.brushes.tailRadius(TL.brushes.baseRadius(st.brush, st, st.pts[i * 4 + 2], st.cum[i]), st, total - st.cum[i]);
@@ -424,8 +424,8 @@ TL.CanvasView = class CanvasView {
       const p = this.preview.getContext('2d');
       if (tb) {
         const t = this.tail.getContext('2d');
-        t.fillStyle = st.color;
-        t.fill(tailPath);
+        if (st.brush.soft) TL.brushes.stampDabs(t, tailPath, st.color, st.opacity);
+        else { t.fillStyle = st.color; t.fill(tailPath); }
       }
       p.save();
       // destination-in は描画範囲外を全部消すので、更新矩形にクリップする

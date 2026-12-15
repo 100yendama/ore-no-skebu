@@ -127,7 +127,7 @@ button[aria-pressed="true"].quiet { background: var(--accent-soft); color: #1d5f
 .slider { display: flex; flex-direction: column; gap: 2px; }
 .texture { display: flex; flex-direction: column; gap: 4px; }
 .texture:has(button:disabled) .slider-head { opacity: 0.5; }
-.texture-btns { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
+.texture-btns { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; }
 .texture-btn { padding: 5px 0; font-size: 12px; border: 1px solid var(--line); border-radius: var(--radius-s); background: var(--panel); }
 .texture-btn:hover:not(:disabled) { background: rgba(34, 38, 42, 0.06); }
 .texture-btn[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent); color: #1d5f80; font-weight: 600; }
@@ -166,7 +166,7 @@ input[type="range"] { width: 100%; accent-color: var(--accent); margin: 0; }
 .layer-row {
   display: grid; grid-template-columns: 26px 56px minmax(0, 1fr) 16px; align-items: center; gap: 7px;
   padding: 4px 6px 4px 2px; border-radius: var(--radius-s); cursor: pointer;
-  position: relative; border: 1px solid transparent;
+  position: relative; border: 1px solid transparent; user-select: none; -webkit-user-select: none;
 }
 .layer-row:hover { background: rgba(34, 38, 42, 0.05); }
 /* 描く先のレイヤー：帯・枠・太字・ペン印で、ほかの行と取り違えないようにする */
@@ -187,6 +187,12 @@ input[type="range"] { width: 100%; accent-color: var(--accent); margin: 0; }
   box-shadow: 0 0 0 1px var(--line);
 }
 .layer-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.layer-row[aria-selected="true"] .layer-name { cursor: text; }
+.layer-row.dragging { z-index: 2; background: var(--panel); box-shadow: 0 6px 16px rgba(34, 38, 42, 0.22); cursor: grabbing; opacity: 0.8; }
+.layer-list.drag-active .layer-row:not(.dragging) { transition: none; }
+.layer-row.drop-before::after, .layer-row.drop-after::after { content: ""; position: absolute; left: 2px; right: 2px; height: 3px; background: var(--accent); border-radius: 2px; pointer-events: none; }
+.layer-row.drop-before::after { top: -3px; }
+.layer-row.drop-after::after { bottom: -3px; }
 .layer-rename { width: 100%; padding: 2px 4px; border: 1px solid var(--accent); border-radius: 3px; }
 .layer-opacity { padding: 8px 12px 0; border-top: 1px solid var(--line); }
 .layer-actions { display: flex; flex-wrap: wrap; gap: 2px; padding: 8px; }

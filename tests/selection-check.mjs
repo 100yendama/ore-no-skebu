@@ -110,12 +110,11 @@ check('やり直すと移動後に戻る', JSON.stringify(sr.box) === JSON.strin
 
 // 5) Esc で選択をやめる
 await page.keyboard.press('Escape');
+await page.waitForFunction(() => document.querySelector('#sel-bar').hidden, null, { timeout: 2000 }).catch(() => {}); // バーは次の描画フレームで消える
 check('Esc で選択をやめる', await page.evaluate(() => TL.app.editor.view.sel.ids.length === 0) && await page.$eval('#sel-bar', (e) => e.hidden));
 
 // 6) 再読み込み後も同じ
-await page.reload();
-await page.waitForSelector('#gallery:not([hidden])');
-await page.click('.card-open');
+await page.reload(); // 開いていた作品がそのまま開く
 await page.waitForSelector('#editor:not([hidden])'); await page.waitForTimeout(500);
 const s4save = await page.evaluate(() => { const ed = TL.app.editor, c = ed.engine.layers.get(ed.active).canvas; return Array.from(c.getContext('2d').getImageData(0, 0, c.width, c.height).data.filter((_, i) => i % 4 === 3)).reduce((h, v, i) => (h * 31 + v * (i % 7 + 1)) >>> 0, 7); });
 check('再読み込みしても同じ絵', s4save === s3save, `ハッシュ ${s3save} / ${s4save}`);

@@ -4,9 +4,12 @@
 'use strict';
 window.TL = window.TL || {};
 
-TL.makeCanvas = (w, h) => {
+// precise: 色を 16 ビット浮動小数で持つ canvas にする。ふんわりは薄い丸を何百回も重ねるので、
+// 8 ビットだと丸めの誤差がたまって縞模様が出る。線を組み立てる途中の canvas だけに使い、レイヤーは 8 ビットのまま
+TL.makeCanvas = (w, h, precise = false) => {
   const c = document.createElement('canvas');
   c.width = w; c.height = h;
+  if (precise) { try { c.getContext('2d', { colorType: 'float16' }); } catch (_) { /* 未対応なら 8 ビットのまま */ } }
   return c;
 };
 
@@ -18,10 +21,12 @@ TL.brushes = (() => {
     marker:   { label: 'マーカー', size: 18, opacity: 0.45, minW: 1.0,  maxW: 1.0, gamma: 1.0, grain: null },
     // 木炭は鉛筆（ざらざら）に統合した。道具欄には出さず、過去の線の再生用に残す
     charcoal: { label: '木炭',     size: 16, opacity: 0.85, minW: 0.55, maxW: 1.0, gamma: 1.0, grain: 'coarse' },
+    // ふんわり：中心が濃く外側ほど透明になる丸を、少しずつずらして重ねる。重ねるほど濃くなる（1本の線の中でも）
+    soft:     { label: 'ふんわり', size: 40, opacity: 0.5,  minW: 1.0,  maxW: 1.0, gamma: 1.0, grain: null, soft: true },
     eraser:   { label: '消しゴム', size: 28, opacity: 1.0,  minW: 0.6,  maxW: 1.0, gamma: 1.0, grain: null, erase: true },
   };
   // 道具欄に出すのはペン（質感：なめらか＝pen / ざらざら＝pencil）と消しゴム。並びは main.js の TEXTURES で決める
-  const ORDER = ['pen', 'pencil', 'eraser'];
+  const ORDER = ['pen', 'pencil', 'soft', 'eraser'];
 
   // ---- 紙目テクスチャ（シード固定・タイル可能なバリューノイズ） ----
   function mulberry32(seed) {
@@ -101,11 +106,13 @@ TL.brushes = (() => {
   }
 
   // ---- 円スタンプでマスクを作る。ライブ描画と再生で同じ結果になるよう状態を持つ ----
+  // path が配列のときは、円を描く代わりに [x, y, r] を積む（ふんわり用）
   class Stamper {
-    constructor() { this.started = false; this.next = 0; this.bbox = [Infinity, Infinity, -Infinity, -Infinity]; }
+    constructor(spacing = 0.25) { this.spacing = spacing; this.started = false; this.next = 0; this.bbox = [Infinity, Infinity, -Infinity, -Infinity]; }
+    static for(brush) { return new Stamper(brush.soft ? SOFT_SPACING : 0.25); }
     circle(path, x, y, r) {
-      path.moveTo(x + r, y);
-      path.arc(x, y, r, 0, Math.PI * 2);
+      if (Array.isArray(path)) path.push(x, y, r);
+      else { path.moveTo(x + r, y); path.arc(x, y, r, 0, Math.PI * 2); }
       const b = this.bbox;
       if (x - r < b[0]) b[0] = x - r; if (y - r < b[1]) b[1] = y - r;
       if (x + r > b[2]) b[2] = x + r; if (y + r > b[3]) b[3] = y + r;
@@ -115,7 +122,7 @@ TL.brushes = (() => {
       if (!this.started) {
         this.started = true; this.lx = x; this.ly = y; this.lr = r;
         this.circle(path, x, y, r);
-        this.next = Math.max(0.35, r * 0.25);
+        this.next = Math.max(0.35, r * this.spacing);
         return;
       }
       const dx = x - this.lx, dy = y - this.ly, d = Math.hypot(dx, dy);
@@ -124,11 +131,45 @@ TL.brushes = (() => {
       while (t <= d) {
         const u = t / d, rr = this.lr + (r - this.lr) * u;
         this.circle(path, this.lx + dx * u, this.ly + dy * u, rr);
-        t += Math.max(0.35, rr * 0.25);
+        t += Math.max(0.35, rr * this.spacing);
       }
       this.next = t - d;
       this.lx = x; this.ly = y; this.lr = r;
     }
+  }
+
+  // ---- ふんわり ----
+  // 丸の間隔（半径に対する比）と、丸1つの濃さ。1回なぞると線の中心がおおよそ「濃さ」の値になり、重ねるとさらに濃くなる
+  const SOFT_SPACING = 0.15;
+  // 中心線上の点に重なる丸の濃さの合計 ≈ (1/間隔)·∫(1-u²)² du = 16/15/間隔。1回で中心が濃さの値になる丸1つの濃さを逆算する
+  const softFlow = (opacity) => 1 - Math.pow(1 - Math.min(0.98, opacity), SOFT_SPACING * 15 / 16);
+  const SPRITE = 256, sprites = new Map();
+  function softSprite(color) {
+    let c = sprites.get(color);
+    if (c) return c;
+    c = TL.makeCanvas(SPRITE, SPRITE);
+    const ctx = c.getContext('2d'), img = ctx.createImageData(SPRITE, SPRITE), h = SPRITE / 2;
+    const n = parseInt(color.slice(1), 16), R = (n >> 16) & 255, G = (n >> 8) & 255, Bc = n & 255;
+    for (let y = 0; y < SPRITE; y++) for (let x = 0; x < SPRITE; x++) {
+      const u2 = ((x + 0.5 - h) ** 2 + (y + 0.5 - h) ** 2) / (h * h);
+      const a = u2 >= 1 ? 0 : (1 - u2) ** 2; // 中心 1 → 縁 0 へなめらかに
+      const i = (y * SPRITE + x) * 4;
+      img.data[i] = R; img.data[i + 1] = G; img.data[i + 2] = Bc; img.data[i + 3] = Math.round(a * 255);
+    }
+    ctx.putImageData(img, 0, 0);
+    if (sprites.size > 32) sprites.clear();
+    sprites.set(color, c);
+    return c;
+  }
+  function stampDabs(ctx, dabs, color, opacity) {
+    const sp = softSprite(color);
+    ctx.save();
+    ctx.globalAlpha = softFlow(opacity);
+    for (let i = 0; i < dabs.length; i += 3) {
+      const r = dabs[i + 2];
+      ctx.drawImage(sp, dabs[i] - r, dabs[i + 1] - r, r * 2, r * 2);
+    }
+    ctx.restore();
   }
 
   function cumDist(pts, n) {
@@ -183,14 +224,14 @@ TL.brushes = (() => {
     const pts = stroke.pts;
     const n = Math.min(pts.length / 4, upto ?? Infinity);
     if (n < 1) return null;
-    const path = new Path2D();
-    const st = new Stamper();
+    const path = brush.soft ? [] : new Path2D();
+    const st = Stamper.for(brush);
     const cum = cumDist(pts, n), total = cum[n - 1];
     for (let i = 0; i < n; i++) {
       const r = baseRadius(brush, stroke, pts[i * 4 + 2], cum[i]);
       st.feed(path, pts[i * 4], pts[i * 4 + 1], tailRadius(r, stroke, total - cum[i]));
     }
-    return { path, bbox: st.bbox };
+    return brush.soft ? { dabs: path, bbox: st.bbox } : { path, bbox: st.bbox };
   }
 
   function buildStroke(scratch, stroke, upto) {
@@ -203,6 +244,7 @@ TL.brushes = (() => {
     const ctx = scratch.getContext('2d');
     ctx.save();
     ctx.clearRect(box[0], box[1], box[2], box[3]);
+    if (sp.dabs) { stampDabs(ctx, sp.dabs, stroke.color, stroke.opacity); ctx.restore(); return box; }
     ctx.fillStyle = brush.erase ? '#000' : stroke.color;
     ctx.fill(path);
     if (brush.grain) {
@@ -219,7 +261,7 @@ TL.brushes = (() => {
     const brush = BRUSHES[stroke.brush] || BRUSHES.pen;
     const ctx = target.getContext('2d');
     ctx.save();
-    ctx.globalAlpha = (brush.erase ? 1 : stroke.opacity) * alphaMul;
+    ctx.globalAlpha = (brush.erase || brush.soft ? 1 : stroke.opacity) * alphaMul; // ふんわりは濃さを丸ごとに掛け済み
     ctx.globalCompositeOperation = brush.erase ? 'destination-out' : 'source-over';
     ctx.drawImage(scratch, box[0], box[1], box[2], box[3], box[0], box[1], box[2], box[3]);
     ctx.restore();
@@ -261,5 +303,5 @@ TL.brushes = (() => {
     return p.length >= 4 ? p[p.length - 1] : 0;
   }
 
-  return { BRUSHES, ORDER, radius, strokePath, baseRadius, tailRadius, taperK, Stamper, grainPattern, buildStroke, composite, drawStroke, clampBox, strokeBounds, progress, duration };
+  return { BRUSHES, ORDER, stampDabs, radius, strokePath, baseRadius, tailRadius, taperK, Stamper, grainPattern, buildStroke, composite, drawStroke, clampBox, strokeBounds, progress, duration };
 })();

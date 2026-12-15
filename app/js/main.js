@@ -19,6 +19,7 @@
   const TEXTURES = [
     { id: 'pen', label: 'なめらか', key: '1' },
     { id: 'pencil', label: 'ざらざら', key: '2' },
+    { id: 'soft', label: 'ふんわり', key: '3' },
   ];
 
   const PALETTE = [
@@ -59,10 +60,18 @@
     return `${d.getMonth() + 1}月${d.getDate()}日 ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
   }
 
+  // 開いている作品を URL の # に入れておき、再読み込みしたらその作品を開き直す（履歴は増やさない）
+  function setOpenDoc(id) {
+    const url = location.href.split('#')[0] + (id ? `#${encodeURIComponent(id)}` : '');
+    if (url !== location.href) history.replaceState(null, '', url);
+  }
+  const openDocFromUrl = () => decodeURIComponent(location.hash.slice(1)) || null;
+
   // ---------------------------------------------------------------- 作品一覧
   const gallery = {
     urls: [],
     async show() {
+      setOpenDoc(null);
       $('#editor').hidden = true;
       $('#gallery').hidden = false;
       document.title = '俺のスケブ';
@@ -231,7 +240,7 @@
     buildRail() {
       const tools = $('#tools');
       tools.replaceChildren();
-      tools.append(el('button', { class: 'tool', 'data-tool': 'pen', title: 'ペン（1：なめらか　2：ざらざら）\nShift を押しながらカーソルを動かすと、クリックしなくても描けます', 'aria-label': 'ペン', onclick: () => this.setTool('pen') }, [icon('pen'), el('span', { class: 'tool-label', text: 'ペン' })]));
+      tools.append(el('button', { class: 'tool', 'data-tool': 'pen', title: 'ペン（1：なめらか　2：ざらざら　3：ふんわり）\nShift を押しながらカーソルを動かすと、クリックしなくても描けます', 'aria-label': 'ペン', onclick: () => this.setTool('pen') }, [icon('pen'), el('span', { class: 'tool-label', text: 'ペン' })]));
       tools.append(el('button', { class: 'tool', 'data-tool': 'eraser', title: '消しゴム（E）\nShift を押しながらカーソルを動かすと、クリックしなくても消せます', 'aria-label': '消しゴム', onclick: () => this.setTool('eraser') }, [icon('eraser'), el('span', { class: 'tool-label', text: '消しゴム' })]));
       tools.append(el('button', { class: 'tool', 'data-tool': 'select', title: '選択（S）：線を囲んで移動・拡大縮小', 'aria-label': '選択', onclick: () => this.setTool('select') }, [icon('lasso'), el('span', { class: 'tool-label', text: '選択' })]));
       tools.append(el('button', { class: 'tool', 'data-tool': 'hand', title: '手のひら（スペースを押しながらでも移動できます）', 'aria-label': '手のひら', onclick: () => this.setTool('hand') }, [icon('hand'), el('span', { class: 'tool-label', text: '移動' })]));
@@ -393,7 +402,7 @@
         size: width, opacity: erase ? 1 : this.tool.opacity, pts,
         taper: erase ? null : [this.tool.taper[0] * g, this.tool.taper[1] * g],
       };
-      if (!this._pvScratch || this._pvScratch.width !== W || this._pvScratch.height !== H) this._pvScratch = TL.makeCanvas(W, H);
+      if (!this._pvScratch || this._pvScratch.width !== W || this._pvScratch.height !== H) this._pvScratch = TL.makeCanvas(W, H, true);
       TL.brushes.drawStroke(c, this._pvScratch, stroke);
     },
 
@@ -410,6 +419,7 @@
       $('#editor').hidden = false;
       $('#doc-title').value = doc.name;
       document.title = `${doc.name} — 俺のスケブ`;
+      setOpenDoc(id);
       this.view.fitted = false;
       this.view.setEngine(this.engine);
       this.drawStrokePreview();
@@ -485,10 +495,26 @@
       for (const id of order) {
         const L = this.engine.layers.get(id);
         const thumb = el('canvas', { class: 'layer-thumb', width: 64, height: Math.max(16, Math.round((64 * this.engine.height) / this.engine.width)) });
-        const name = el('span', { class: 'layer-name', text: L.name });
-        const row = el('li', { class: 'layer-row', role: 'option', 'aria-selected': String(id === this.active), tabindex: 0,
-          onclick: () => { this.active = id; this._lastActiveIndex = this.engine.order.indexOf(id); this.renderLayers(); },
-          onkeydown: (e) => { if (e.key === 'Enter') row.click(); },
+        const selected = id === this.active;
+        const name = el('span', { class: 'layer-name', text: L.name, title: selected ? 'クリックで名前を変える' : null });
+        const startRename = () => {
+          const input = el('input', { class: 'layer-rename', value: L.name, 'aria-label': 'レイヤーの名前' });
+          name.replaceWith(input);
+          input.focus(); input.select();
+          const done = () => { const v = input.value.trim(); if (v && v !== L.name) this.layerProps(id, { name: v }); else this.renderLayers(); };
+          input.addEventListener('blur', done, { once: true });
+          input.addEventListener('keydown', (k) => { k.stopPropagation(); if (k.key === 'Enter') input.blur(); if (k.key === 'Escape') { input.value = L.name; input.blur(); } });
+          input.addEventListener('click', (k) => k.stopPropagation());
+        };
+        const row = el('li', { class: 'layer-row', role: 'option', 'aria-selected': String(selected), tabindex: 0,
+          title: 'ドラッグで順番を入れ替えられます',
+          onclick: (e) => {
+            if (this._layerDragged) { this._layerDragged = false; return; } // ドラッグで並べ替えた直後のクリックは無視
+            if (selected && e.target === name) { startRename(); return; } // 選択中のレイヤーは名前のクリックで名前を変える
+            this.active = id; this._lastActiveIndex = this.engine.order.indexOf(id); this.renderLayers();
+          },
+          onkeydown: (e) => { if (e.key === 'Enter' && e.target === row) row.click(); },
+          onpointerdown: (e) => this._layerDragStart(e, id, row),
         }, [
           el('button', { class: 'layer-eye', title: L.visible ? '隠す' : '表示する', 'aria-label': L.visible ? 'レイヤーを隠す' : 'レイヤーを表示する',
             onclick: (e) => { e.stopPropagation(); this.layerProps(id, { visible: !L.visible }); } }, [icon(L.visible ? 'eye' : 'eyeOff')]),
@@ -496,15 +522,7 @@
           el('span', { class: 'layer-mark', title: '描く先', 'aria-hidden': 'true' }, id === this.active ? [icon('pencil')] : []),
         ]);
         row.classList.toggle('hidden-layer', !L.visible);
-        name.addEventListener('dblclick', (e) => {
-          e.stopPropagation();
-          const input = el('input', { class: 'layer-rename', value: L.name });
-          name.replaceWith(input);
-          input.focus(); input.select();
-          const done = () => { const v = input.value.trim(); if (v && v !== L.name) this.layerProps(id, { name: v }); else this.renderLayers(); };
-          input.addEventListener('blur', done, { once: true });
-          input.addEventListener('keydown', (k) => { if (k.key === 'Enter') input.blur(); if (k.key === 'Escape') { input.value = L.name; input.blur(); } });
-        });
+        name.addEventListener('dblclick', (e) => { e.stopPropagation(); startRename(); });
         list.append(row);
         this._layerRows.set(id, { row, thumb });
         this.updateLayerThumb(id);
@@ -521,6 +539,54 @@
       const i = this.engine.order.indexOf(this.active);
       $('#layer-up').disabled = i >= this.engine.order.length - 1;
       $('#layer-down').disabled = i <= 0;
+    },
+
+    // ---- レイヤーをドラッグで並べ替える ----
+    // 少し（5px）動かすまではクリック扱い。離した位置に挿入線を出し、1件の layer-move として記録する
+    _layerDragStart(e, id, row) {
+      if (e.button !== 0 || e.target.closest('button, input')) return;
+      const d = { id, row, y0: e.clientY, started: false, slot: -1 };
+      const list = $('#layer-list');
+      const rows = () => [...list.children].filter((r) => r !== row);
+      const clearMarks = () => list.querySelectorAll('.drop-before, .drop-after').forEach((r) => r.classList.remove('drop-before', 'drop-after'));
+      const move = (ev) => {
+        const dy = ev.clientY - d.y0;
+        if (!d.started) {
+          if (Math.abs(dy) < 5) return;
+          d.started = true;
+          row.classList.add('dragging');
+          list.classList.add('drag-active');
+        }
+        row.style.transform = `translateY(${dy}px)`;
+        const others = rows();
+        let s = 0;
+        for (const r of others) { const b = r.getBoundingClientRect(); if (ev.clientY > b.top + b.height / 2) s++; }
+        d.slot = s;
+        clearMarks();
+        if (others.length) (s < others.length ? others[s] : others.at(-1)).classList.add(s < others.length ? 'drop-before' : 'drop-after');
+      };
+      const end = (ev) => {
+        window.removeEventListener('pointermove', move);
+        window.removeEventListener('pointerup', end);
+        window.removeEventListener('pointercancel', end);
+        if (!d.started) return;
+        clearMarks();
+        row.classList.remove('dragging');
+        list.classList.remove('drag-active');
+        row.style.transform = '';
+        this._layerDragged = true;
+        setTimeout(() => { this._layerDragged = false; }, 0);
+        if (ev.type === 'pointercancel') { this.renderLayers(); return; }
+        // 一覧は上が手前（engine.order の逆順）。上から s 番目に入れる = 並び順の n-1-s 番目
+        const n = this.engine.order.length, to = n - 1 - d.slot, from = this.engine.order.indexOf(id);
+        this.active = id;
+        if (to !== from) this.commit({ type: 'layer-move', id: TL.uid(), t: Date.now(), layer: id, to });
+        else this.renderLayers();
+      };
+      // 捕捉（setPointerCapture）はしない：クリックの宛先が行に変わり、名前のクリックを判定できなくなるため
+      window.addEventListener('pointermove', move);
+      window.addEventListener('pointerup', end);
+      window.addEventListener('pointercancel', end);
     },
 
     updateLayerThumb(id) {
@@ -783,7 +849,9 @@
     await TL.storage.open();
     // 容量が逼迫してもブラウザに記録を消されないよう、永続化を求める
     navigator.storage?.persist?.().catch(() => {});
-    gallery.show();
+    const last = openDocFromUrl();
+    if (last && await TL.storage.getDoc(last)) await editor.open(last);
+    else gallery.show();
   }
   TL.app = { editor, timelapse, gallery };
   boot();
