@@ -246,6 +246,29 @@ legend { color: var(--muted); margin-bottom: 6px; padding: 0; }
 .choice { display: flex; align-items: center; gap: 8px; padding: 3px 0; cursor: pointer; }
 .choice input { accent-color: var(--accent); margin: 0; }
 .paper-chip { width: 18px; height: 18px; border-radius: 3px; box-shadow: inset 0 0 0 1px rgba(34, 38, 42, 0.25); }
+.png-choices { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 8px; }
+.png-choice { display: flex; flex-direction: column; align-items: stretch; gap: 4px; padding: 10px; border: 1px solid var(--line); border-radius: var(--radius-m); background: var(--panel); }
+.png-choice > button { margin-top: auto; }
+.png-thumb { position: relative; display: flex; align-items: center; justify-content: center; height: 120px; margin-bottom: 4px; border-radius: var(--radius-s); background: #e9edf0; overflow: hidden; }
+.png-thumb canvas { display: block; max-width: 100%; max-height: 100%; box-shadow: 0 0 0 1px var(--line); }
+.png-choice-sub { margin-bottom: 8px; }
+/* 透明の見本の背景（保存される画像には影響しない） */
+.png-thumb[data-bg] canvas, .png-bg[data-bg="checker"] {
+  background-color: #fff;
+  background-image: linear-gradient(45deg, #dde2e6 25%, transparent 25%, transparent 75%, #dde2e6 75%), linear-gradient(45deg, #dde2e6 25%, transparent 25%, transparent 75%, #dde2e6 75%);
+  background-size: 12px 12px; background-position: 0 0, 6px 6px;
+}
+.png-bg[data-bg="checker"] { background-size: 8px 8px; background-position: 0 0, 4px 4px; }
+.png-thumb[data-bg="white"] canvas, .png-bg[data-bg="white"] { background: #fff; }
+.png-thumb[data-bg="gray"] canvas, .png-bg[data-bg="gray"] { background: #808080; }
+.png-thumb[data-bg="black"] canvas, .png-bg[data-bg="black"] { background: #000; }
+.png-bgs-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; min-height: 24px; margin: -2px 0 2px; }
+.png-bgs-label { color: var(--muted); font-size: 12px; }
+.png-bgs { display: flex; gap: 6px; }
+.png-bg { width: 18px; height: 18px; padding: 0; border-radius: 50%; box-shadow: inset 0 0 0 1px rgba(34, 38, 42, 0.35); }
+.png-bg[aria-pressed="true"] { box-shadow: inset 0 0 0 1px rgba(34, 38, 42, 0.35), 0 0 0 2px #fff, 0 0 0 4px var(--accent); }
+.png-choice-name { font-weight: 600; }
+.png-choice-sub { color: var(--muted); font-size: 12px; line-height: 1.5; }
 .dialog-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px; }
 
 .toast {

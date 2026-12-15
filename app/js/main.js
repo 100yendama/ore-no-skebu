@@ -218,7 +218,15 @@
       $('#zoom-label').onclick = () => this.view.fit();
       $('#btn-layers').onclick = () => this.toggleLayers();
       $('#active-layer-chip').onclick = () => { this.toggleLayers(); this.renderLayers(); };
-      $('#btn-export-png').onclick = () => this.exportPng();
+      $('#btn-export-png').onclick = () => this.openPngDialog();
+      document.querySelectorAll('.png-bg').forEach((b) => b.addEventListener('click', () => {
+        $('#png-thumb-clear').dataset.bg = b.dataset.bg;
+        document.querySelectorAll('.png-bg').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+      }));
+      $('#dlg-png').addEventListener('close', () => {
+        const v = $('#dlg-png').returnValue;
+        if (v === 'bg' || v === 'clear') this.exportPng(v === 'clear');
+      });
       $('#btn-timelapse').onclick = () => timelapse.open();
       $('#ribbon-mini').onclick = () => timelapse.open();
       $('#doc-title').addEventListener('change', (e) => this.rename(e.target.value));
@@ -655,11 +663,28 @@
       await TL.storage.putDoc({ ...this.doc });
     },
 
-    exportPng() {
+    // 保存の前に「背景あり／背景を透明に」を、実際の見た目の小さな見本つきで選んでもらう
+    openPngDialog() {
+      const e = this.engine;
+      const k = Math.min(180 / e.width, 120 / e.height, 1);
+      for (const [id, background] of [['#png-pv-bg', true], ['#png-pv-clear', false]]) {
+        const c = $(id);
+        c.width = Math.max(1, Math.round(e.width * k)); c.height = Math.max(1, Math.round(e.height * k));
+        const ctx = c.getContext('2d');
+        ctx.clearRect(0, 0, c.width, c.height);
+        ctx.save(); ctx.scale(k, k); e.composite(ctx, { background }); ctx.restore();
+      }
+      const dlg = $('#dlg-png');
+      dlg.returnValue = '';
+      dlg.showModal();
+    },
+
+    exportPng(transparent = false) {
       const e = this.engine;
       const c = TL.makeCanvas(e.width, e.height);
-      e.composite(c.getContext('2d'));
-      c.toBlob((b) => TL.fileio.download(b, `${TL.fileio.safeName(this.doc.name)}.png`), 'image/png');
+      e.composite(c.getContext('2d'), { background: !transparent });
+      const name = TL.fileio.safeName(this.doc.name) + (transparent ? '（背景透明）' : '');
+      c.toBlob((b) => TL.fileio.download(b, `${name}.png`), 'image/png');
     },
 
     onKey(e) {

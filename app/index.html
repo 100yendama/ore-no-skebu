@@ -171,6 +171,39 @@
     </form>
   </dialog>
 
+  <dialog id="dlg-png" class="dialog">
+    <form method="dialog">
+      <h2>PNGで保存</h2>
+      <div class="png-choices">
+        <div class="png-choice">
+          <span class="png-thumb"><canvas id="png-pv-bg"></canvas></span>
+          <span class="png-bgs-row" aria-hidden="true"></span>
+          <span class="png-choice-name">背景あり</span>
+          <span class="png-choice-sub">紙の色ごと保存します</span>
+          <button value="bg" class="primary">背景ありで保存</button>
+        </div>
+        <div class="png-choice">
+          <span id="png-thumb-clear" class="png-thumb" data-bg="checker"><canvas id="png-pv-clear"></canvas></span>
+          <span class="png-bgs-row">
+            <span class="png-bgs-label">見本の背景</span>
+            <span class="png-bgs" role="group" aria-label="見本の背景を変える">
+              <button type="button" class="png-bg" data-bg="checker" title="市松模様の上で見る" aria-label="市松模様の上で見る" aria-pressed="true"></button>
+              <button type="button" class="png-bg" data-bg="white" title="白の上で見る" aria-label="白の上で見る" aria-pressed="false"></button>
+              <button type="button" class="png-bg" data-bg="gray" title="グレーの上で見る" aria-label="グレーの上で見る" aria-pressed="false"></button>
+              <button type="button" class="png-bg" data-bg="black" title="黒の上で見る" aria-label="黒の上で見る" aria-pressed="false"></button>
+            </span>
+          </span>
+          <span class="png-choice-name">背景を透明に</span>
+          <span class="png-choice-sub">描いた線だけを保存します。見本の背景を変えて、重ねたときの見え方を確かめられます</span>
+          <button value="clear" class="primary">透明で保存</button>
+        </div>
+      </div>
+      <div class="dialog-actions">
+        <button value="cancel" class="quiet">やめる</button>
+      </div>
+    </form>
+  </dialog>
+
   <div id="toast" class="toast" role="status" hidden></div>
 
   <script src="vendor/mp4-muxer.js"></script>
