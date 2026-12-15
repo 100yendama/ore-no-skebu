@@ -132,7 +132,10 @@ TL.CanvasView = class CanvasView {
     c.addEventListener('pointermove', (e) => this._move(e));
     c.addEventListener('pointerup', (e) => this._up(e));
     c.addEventListener('pointercancel', (e) => this._up(e, true));
-    c.addEventListener('pointerleave', () => { this.hover = null; this.redraw(); });
+    c.addEventListener('pointerleave', () => {
+      if (this.stroke?.byKey) this._endKeyStroke();
+      this.hover = null; this.redraw();
+    });
     c.addEventListener('wheel', (e) => {
       e.preventDefault();
       const r = c.getBoundingClientRect();
@@ -146,9 +149,33 @@ TL.CanvasView = class CanvasView {
       }
     });
     window.addEventListener('keyup', (e) => { if (e.code === 'Space') { this.spaceDown = false; c.style.cursor = ''; } });
+    // Shift を押している間は、ボタンを押さずにカーソルを動かすだけで描ける（タッチパッドで押しながら動かすのはつらいため）
+    window.addEventListener('keydown', (e) => {
+      if (e.key !== 'Shift' || e.repeat || e.metaKey || e.ctrlKey || e.altKey) return;
+      const a = document.activeElement;
+      if (/INPUT|TEXTAREA|SELECT/.test(a?.tagName) && a.type !== 'range') return;
+      if (document.getElementById('timelapse')?.hidden === false) return;
+      const p = this.lastPtr;
+      if (this.stroke || this.pan || this.spaceDown || !this.hover || !p || p.pointerType !== 'mouse') return;
+      if (!this.host.tool().brush) return;
+      const [x, y] = this.toDoc(p.clientX, p.clientY);
+      this._startStroke({ ...p, byKey: true, timeStamp: performance.now() }, x, y);
+      if (this.stroke) { this.stroke.byKey = true; this.redraw(); }
+    });
+    window.addEventListener('keyup', (e) => { if (e.key === 'Shift' && this.stroke?.byKey) this._endKeyStroke(); });
+    window.addEventListener('blur', () => { if (this.stroke?.byKey) this._endKeyStroke(); });
+  }
+
+  // Shift で描いた線を終える。押してすぐ離しただけ（動かしていない）なら点を残さない
+  _endKeyStroke() {
+    const st = this.stroke, p = this.lastPtr;
+    if (!st?.byKey) return;
+    if (st.pts.length <= 4) { this._cancelStroke(); this.redraw(); return; }
+    this._endStroke({ clientX: p.clientX, clientY: p.clientY, timeStamp: performance.now() });
   }
 
   _down(e) {
+    if (this.stroke?.byKey) return; // Shift で描いている途中のクリックは無視する
     if (e.pointerType === 'pen') this.penSeen = true;
     if (e.pointerType === 'touch') {
       this.touches.set(e.pointerId, [e.clientX, e.clientY]);
@@ -185,6 +212,7 @@ TL.CanvasView = class CanvasView {
       return;
     }
     this.hover = e.pointerType === 'touch' ? null : this.toDoc(e.clientX, e.clientY);
+    this.lastPtr = { pointerId: e.pointerId, pointerType: e.pointerType, clientX: e.clientX, clientY: e.clientY };
     if (this.selPointer === e.pointerId) { this.sel.move(...this.hover || this.toDoc(e.clientX, e.clientY), e.shiftKey); return; }
     if (this.host.tool().id === 'select' && !this.spaceDown) {
       const r = this.canvas.getBoundingClientRect();
@@ -212,6 +240,7 @@ TL.CanvasView = class CanvasView {
       return;
     }
     if (this.stroke && this.stroke.id === e.pointerId) {
+      if (this.stroke.byKey) return; // Shift を離すまで続ける
       if (cancelled) this._cancelStroke();
       else this._endStroke(e);
     }
@@ -265,7 +294,7 @@ TL.CanvasView = class CanvasView {
     if (!layer) return;
     if (!layer.visible) { this.host.notify('非表示のレイヤーには描けません。目のアイコンで表示してから描いてください。'); return; }
     const brush = TL.brushes.BRUSHES[tool.brush];
-    this.canvas.setPointerCapture(e.pointerId);
+    if (!e.byKey) try { this.canvas.setPointerCapture(e.pointerId); } catch (_) { /* ボタンを押していないカーソルは捕まえられない */ }
     // 入り・抜きの長さは画面上の px で設定し、描き始めの倍率で絵の上の px に直して線に記録する
     const tp = !brush.erase && tool.taper ? tool.taper.map((v) => Math.round((v / this.view.s) * 10) / 10) : null;
     const taper = tp && (tp[0] > 0 || tp[1] > 0) ? tp : null;
