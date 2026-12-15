@@ -127,8 +127,9 @@ button[aria-pressed="true"].quiet { background: var(--accent-soft); color: #1d5f
 .slider { display: flex; flex-direction: column; gap: 2px; }
 .texture { display: flex; flex-direction: column; gap: 4px; }
 .texture:has(button:disabled) .slider-head { opacity: 0.5; }
-.texture-btns { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; }
-.texture-btn { padding: 5px 0; font-size: 12px; border: 1px solid var(--line); border-radius: var(--radius-s); background: var(--panel); }
+/* 道具欄は幅が狭いので、3つの質感は縦に並べる（横に並べると「ふんわり」がはみ出す） */
+.texture-btns { display: grid; grid-template-columns: 1fr; gap: 3px; }
+.texture-btn { padding: 4px 0; font-size: 12px; white-space: nowrap; overflow: hidden; border: 1px solid var(--line); border-radius: var(--radius-s); background: var(--panel); }
 .texture-btn:hover:not(:disabled) { background: rgba(34, 38, 42, 0.06); }
 .texture-btn[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent); color: #1d5f80; font-weight: 600; }
 .texture-btn:disabled { opacity: 0.45; cursor: default; }
@@ -261,6 +262,7 @@ legend { color: var(--muted); margin-bottom: 6px; padding: 0; }
   .tool-label, .rail .hint, .custom-color > span:not(.current-color) { display: none; }
   .tool { justify-content: center; }
   .swatches { grid-template-columns: repeat(2, 1fr); }
+  .texture-btn { font-size: 11px; letter-spacing: -0.02em; }
   .layers { position: absolute; right: 0; top: 48px; bottom: 34px; z-index: 4; box-shadow: -6px 0 20px rgba(20, 30, 40, 0.15); }
   .doc-title { width: 10em; }
   #btn-export-png { display: none; }
