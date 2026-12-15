@@ -1,0 +1,9 @@
+# 依存パッケージ（npm install で戻せる）
+node_modules/
+
+# 作品データ・書き出し・テスト出力（個人の絵を含むので管理しない）
+data/
+out/
+
+.DS_Store
+__pycache__/

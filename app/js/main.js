@@ -1,0 +1,790 @@
+// 画面の組み立て：作品一覧・エディタ・タイムラプス
+'use strict';
+
+(() => {
+  const $ = (sel, root = document) => root.querySelector(sel);
+  const el = (tag, attrs = {}, children = []) => {
+    const n = document.createElement(tag);
+    for (const [k, v] of Object.entries(attrs)) {
+      if (k === 'class') n.className = v;
+      else if (k === 'text') n.textContent = v;
+      else if (k.startsWith('on')) n.addEventListener(k.slice(2), v);
+      else if (v !== false && v != null) n.setAttribute(k, v === true ? '' : v);
+    }
+    for (const c of [].concat(children)) if (c != null) n.append(c);
+    return n;
+  };
+
+  // ペンの質感。中身は既存のブラシ（保存形式はそのまま）。マウスでは質感以外の違いがないので、道具は「ペン」1つにまとめている
+  const TEXTURES = [
+    { id: 'pen', label: 'なめらか', key: '1' },
+    { id: 'pencil', label: 'ざらざら', key: '2' },
+  ];
+
+  const PALETTE = [
+    '#1d1f22', '#6b7178', '#ffffff', '#8a5a3c', '#f3d9c4',
+    '#b3261e', '#e8553e', '#f29a76', '#f5c84c', '#7fae4b',
+    '#2e7d5b', '#3f8fc4', '#2f4fa8', '#7b57b5', '#c86b9c',
+  ];
+
+  const ICONS = {
+    pencil: '<path d="M5 19l2.2-6.6L16.8 2.8a1.6 1.6 0 0 1 2.3 0l2.1 2.1a1.6 1.6 0 0 1 0 2.3L11.6 16.8z"/><path d="M7.2 12.4l4.4 4.4"/><path d="M5 19l1.6-.5"/>',
+    pen: '<path d="M12 21v-4"/><path d="M8 13l4-11 4 11-4 4z"/><circle cx="12" cy="10.5" r="1.2"/>',
+    charcoal: '<path d="M6.5 20.5l-3-3L14 7l3 3z"/><path d="M14 7l3.4-3.4a1.4 1.4 0 0 1 2 0l1 1a1.4 1.4 0 0 1 0 2L17 10"/><path d="M4 21c2-.4 3.6-1.2 5-2.6" stroke-dasharray="1.5 2"/>',
+    eraser: '<path d="M4.5 15.5l9-9a2 2 0 0 1 2.8 0l3.2 3.2a2 2 0 0 1 0 2.8L13 19H8z"/><path d="M8.8 11.2l4.8 4.8"/><path d="M13 19h7"/>',
+    lasso: '<path d="M12 4c4.7 0 8.5 2.4 8.5 5.4s-3.8 5.4-8.5 5.4c-1.3 0-2.5-.2-3.6-.5" stroke-dasharray="2.4 2.2"/><path d="M8.4 14.3C5.3 13.4 3.5 11.5 3.5 9.4 3.5 6.4 7.3 4 12 4"/><path d="M8.4 14.3c-.9 1.2-1 2.7-.2 3.7.9 1.1 2.6 1.1 3.3 0"/><circle cx="8.6" cy="14.3" r="1.3"/>',
+    hand: '<path d="M8 12V5.5a1.5 1.5 0 0 1 3 0V11"/><path d="M11 10V4.5a1.5 1.5 0 0 1 3 0V11"/><path d="M14 10.5V6a1.5 1.5 0 0 1 3 0v7.5c0 4-2.5 7-6 7-2.5 0-4-1.2-5.5-3.4L3.8 14a1.5 1.5 0 0 1 2.4-1.8L8 14"/>',
+    eye: '<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.8"/>',
+    eyeOff: '<path d="M4 4l16 16"/><path d="M9.9 5.8A9.6 9.6 0 0 1 12 5.5c6 0 9.5 6.5 9.5 6.5a17 17 0 0 1-3 3.7M6.2 7.4A16.7 16.7 0 0 0 2.5 12s3.5 6.5 9.5 6.5a9 9 0 0 0 4.3-1.1"/>',
+  };
+  const icon = (name) => {
+    const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('class', 'icon'); s.setAttribute('aria-hidden', 'true');
+    s.innerHTML = ICONS[name];
+    return s;
+  };
+
+  // ---------------------------------------------------------------- 通知
+  let toastTimer;
+  function notify(msg, ms = 3200) {
+    const t = $('#toast');
+    t.textContent = msg;
+    t.hidden = false;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => (t.hidden = true), ms);
+  }
+
+  function fmtDate(ms) {
+    const d = new Date(ms);
+    return `${d.getMonth() + 1}月${d.getDate()}日 ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+  }
+
+  // ---------------------------------------------------------------- 作品一覧
+  const gallery = {
+    urls: [],
+    async show() {
+      $('#editor').hidden = true;
+      $('#gallery').hidden = false;
+      document.title = '俺のスケブ';
+      const grid = $('#gallery-grid');
+      this.urls.forEach(URL.revokeObjectURL); this.urls = [];
+      const docs = await TL.storage.listDocs();
+      grid.replaceChildren();
+      if (!docs.length) {
+        grid.append(el('div', { class: 'empty' }, [
+          el('p', { class: 'empty-lead', text: 'まだ絵がありません。' }),
+          el('p', { text: '描いた線、消した線、取り消した操作まで全部記録されるので、あとから制作過程をタイムラプス動画にできます。' }),
+          el('button', { class: 'primary', text: '新しい絵を描く', onclick: () => newDocDialog() }),
+        ]));
+        return;
+      }
+      for (const d of docs) {
+        let src = '';
+        if (d.thumb) { src = URL.createObjectURL(d.thumb); this.urls.push(src); }
+        const card = el('article', { class: 'card' }, [
+          el('button', { class: 'card-open', 'aria-label': `${d.name}を開く`, onclick: () => editor.open(d.id) }, [
+            el('div', { class: 'card-thumb', style: `aspect-ratio:${d.width}/${d.height};background:${d.bg || '#fff'}` },
+              src ? el('img', { src, alt: '' }) : null),
+          ]),
+          el('div', { class: 'card-meta' }, [
+            el('div', { class: 'card-name', text: d.name }),
+            el('div', { class: 'card-sub', text: `${fmtDate(d.updated)}　${d.strokes ?? 0}本` }),
+          ]),
+          el('div', { class: 'card-actions' }, [
+            el('button', { class: 'quiet', text: 'ファイルに保存', onclick: () => exportProjectFile(d) }),
+            el('button', { class: 'quiet danger', text: '削除', onclick: async () => {
+              if (!confirm(`「${d.name}」を削除します。制作過程の記録も消え、元に戻せません。`)) return;
+              await TL.storage.deleteDoc(d.id);
+              gallery.show();
+            } }),
+          ]),
+        ]);
+        grid.append(card);
+      }
+    },
+  };
+
+  async function exportProjectFile(d) {
+    const events = await TL.storage.loadEvents(d.id);
+    const blob = await TL.fileio.exportProject(d, events);
+    TL.fileio.download(blob, `${TL.fileio.safeName(d.name)}.tlsketch`);
+  }
+
+  async function importProjectFile(file) {
+    try {
+      const { doc, events } = await TL.fileio.importProject(file);
+      const id = TL.uid();
+      const meta = {
+        id, name: doc.name || file.name.replace(/\.[^.]+$/, ''), width: doc.width, height: doc.height,
+        bg: events[0]?.bg || '#ffffff', created: doc.created || Date.now(), updated: Date.now(), strokes: 0,
+      };
+      await TL.storage.putDoc(meta);
+      for (let i = 0; i < events.length; i += 500) await TL.storage.appendEvents(id, i, events.slice(i, i + 500));
+      await editor.open(id);
+      notify(`「${meta.name}」を読み込みました。`);
+    } catch (e) {
+      console.error(e);
+      notify(`読み込めませんでした：${e.message}`, 6000);
+    }
+  }
+
+  // ---------------------------------------------------------------- 新規作成
+  const PRESETS = [
+    { label: '画面に合わせる', w: () => Math.round(window.innerWidth * 1.25 / 2) * 2, h: () => Math.round((window.innerHeight - 120) * 1.25 / 2) * 2 },
+    { label: '横長 1920 × 1080', w: () => 1920, h: () => 1080 },
+    { label: '正方形 2048 × 2048', w: () => 2048, h: () => 2048 },
+    { label: '縦長 1440 × 1920', w: () => 1440, h: () => 1920 },
+    { label: 'A4 縦 2480 × 3508', w: () => 2480, h: () => 3508 },
+  ];
+  const PAPERS = [
+    { label: '白', color: '#ffffff' }, { label: 'クリーム', color: '#f6f1e4' },
+    { label: 'グレー', color: '#e6e9ec' }, { label: '黒', color: '#1d1f22' },
+  ];
+
+  function newDocDialog() {
+    const dlg = $('#dlg-new');
+    const sizes = $('#new-sizes'), papers = $('#new-papers');
+    sizes.replaceChildren(...PRESETS.map((p, i) => el('label', { class: 'choice' }, [
+      el('input', { type: 'radio', name: 'size', value: i, checked: i === 0 }), el('span', { text: p.label }),
+    ])));
+    papers.replaceChildren(...PAPERS.map((p, i) => el('label', { class: 'choice' }, [
+      el('input', { type: 'radio', name: 'paper', value: i, checked: i === 0 }),
+      el('span', { class: 'paper-chip', style: `background:${p.color}` }), el('span', { text: p.label }),
+    ])));
+    $('#new-name').value = '';
+    dlg.showModal();
+  }
+
+  async function createDoc(name, w, h, bg) {
+    const id = TL.uid();
+    const now = Date.now();
+    const layerId = TL.uid();
+    const init = { type: 'init', t: now, width: w, height: h, bg, layer: { id: layerId, name: 'レイヤー 1' } };
+    await TL.storage.putDoc({ id, name, width: w, height: h, bg, created: now, updated: now, strokes: 0 });
+    await TL.storage.appendEvents(id, 0, [init]);
+    return id;
+  }
+
+  // ---------------------------------------------------------------- エディタ
+  const editor = {
+    doc: null, engine: null, writer: null, view: null,
+    tool: { id: 'pen', brush: 'pencil', color: '#1d1f22', size: 4, opacity: 0.9, taper: [0, 0] },
+    taperUI: { in: 0, out: 0 }, // スライダー値 0–100。消しゴム以外に共通
+    texture: 'pencil',
+    // 太さ・濃さはペンの質感をまたいで共通。消しゴムだけ別に覚える
+    prefs: { draw: { size: 4, opacity: 0.9 }, eraser: { size: 28 } },
+    active: null,
+    layersOpen: true,
+
+    init() {
+      try {
+        const saved = JSON.parse(localStorage.getItem('tl.toolPrefs') || 'null');
+        if (saved) { Object.assign(this.prefs.draw, saved.draw); Object.assign(this.prefs.eraser, saved.eraser); }
+        else { // 以前のブラシごとの設定から引き継ぐ
+          const old = JSON.parse(localStorage.getItem('tl.brushPrefs') || '{}');
+          if (old.pencil) Object.assign(this.prefs.draw, old.pencil);
+          if (old.eraser) this.prefs.eraser.size = old.eraser.size;
+        }
+      } catch (_) { /* 既定値のまま */ }
+      const tx = localStorage.getItem('tl.texture');
+      if (TEXTURES.some((t) => t.id === tx)) this.texture = tx;
+      this.tool.color = localStorage.getItem('tl.color') || this.tool.color;
+      try { Object.assign(this.taperUI, JSON.parse(localStorage.getItem('tl.taper') || '{}')); } catch (_) { /* 既定値のまま */ }
+      this.tool.taper = [taperPx(this.taperUI.in), taperPx(this.taperUI.out)];
+
+      this.view = new TL.CanvasView($('#stage'), {
+        tool: () => this.tool,
+        activeLayer: () => this.engine?.layers.get(this.active),
+        commit: (ev) => this.commit(ev),
+        pickColor: (hex) => { this.setColor(hex); notify(`色を ${hex} にしました。`); },
+        notify,
+        placeSelectionBar: (sb) => this.placeSelectionBar(sb),
+        onZoom: (s) => { $('#zoom-label').textContent = `${Math.round(s * 100)}%`; this.drawStrokePreview(); },
+      });
+      this.buildRail();
+      this.buildSelectionBar();
+      $('#btn-back').onclick = () => this.close();
+      $('#btn-undo').onclick = () => this.undo();
+      $('#btn-redo').onclick = () => this.redo();
+      $('#zoom-label').onclick = () => this.view.fit();
+      $('#btn-layers').onclick = () => this.toggleLayers();
+      $('#active-layer-chip').onclick = () => { this.toggleLayers(); this.renderLayers(); };
+      $('#btn-export-png').onclick = () => this.exportPng();
+      $('#btn-timelapse').onclick = () => timelapse.open();
+      $('#ribbon-mini').onclick = () => timelapse.open();
+      $('#doc-title').addEventListener('change', (e) => this.rename(e.target.value));
+      $('#layer-add').onclick = () => this.addLayer();
+      $('#layer-del').onclick = () => this.deleteLayer();
+      $('#layer-up').onclick = () => this.moveLayer(+1);
+      $('#layer-down').onclick = () => this.moveLayer(-1);
+      $('#layer-clear').onclick = () => this.clearLayer();
+      const op = $('#layer-opacity');
+      op.addEventListener('input', () => {
+        const L = this.engine.layers.get(this.active);
+        if (L) { L.opacity = op.value / 100; this.view.redraw(); }
+      });
+      op.addEventListener('change', () => this.layerProps(this.active, { opacity: op.value / 100 }));
+      window.addEventListener('keydown', (e) => this.onKey(e));
+      window.addEventListener('resize', () => { this.drawRibbon(); this.drawStrokePreview(); });
+    },
+
+    buildRail() {
+      const tools = $('#tools');
+      tools.replaceChildren();
+      tools.append(el('button', { class: 'tool', 'data-tool': 'pen', title: 'ペン（1：なめらか　2：ざらざら）', 'aria-label': 'ペン', onclick: () => this.setTool('pen') }, [icon('pen'), el('span', { class: 'tool-label', text: 'ペン' })]));
+      tools.append(el('button', { class: 'tool', 'data-tool': 'eraser', title: '消しゴム（E）', 'aria-label': '消しゴム', onclick: () => this.setTool('eraser') }, [icon('eraser'), el('span', { class: 'tool-label', text: '消しゴム' })]));
+      tools.append(el('button', { class: 'tool', 'data-tool': 'select', title: '選択（S）：線を囲んで移動・拡大縮小', 'aria-label': '選択', onclick: () => this.setTool('select') }, [icon('lasso'), el('span', { class: 'tool-label', text: '選択' })]));
+      tools.append(el('button', { class: 'tool', 'data-tool': 'hand', title: '手のひら（スペースを押しながらでも移動できます）', 'aria-label': '手のひら', onclick: () => this.setTool('hand') }, [icon('hand'), el('span', { class: 'tool-label', text: '移動' })]));
+
+      $('#textures').replaceChildren(...TEXTURES.map((t) => el('button', {
+        class: 'texture-btn', 'data-texture': t.id, title: `${t.label}（${t.key}）`, text: t.label,
+        onclick: () => this.setTexture(t.id),
+      })));
+
+      const sw = $('#swatches');
+      sw.replaceChildren(...PALETTE.map((c) => el('button', {
+        class: 'swatch', style: `--c:${c}`, title: c, 'aria-label': `色 ${c}`, 'data-color': c, onclick: () => this.setColor(c),
+      })));
+      const custom = $('#color-custom');
+      custom.addEventListener('input', () => this.setColor(custom.value));
+
+      const size = $('#size'), opacity = $('#opacity');
+      size.addEventListener('input', () => { this.tool.size = sizeFromSlider(+size.value); this.savePrefs(); this.syncRail(); });
+      opacity.addEventListener('input', () => { this.tool.opacity = opacity.value / 100; this.savePrefs(); this.syncRail(); });
+      for (const key of ['in', 'out']) {
+        const input = $(`#taper-${key}`);
+        input.addEventListener('input', () => {
+          this.taperUI[key] = +input.value;
+          this.tool.taper = [taperPx(this.taperUI.in), taperPx(this.taperUI.out)];
+          localStorage.setItem('tl.taper', JSON.stringify(this.taperUI));
+          this.syncRail();
+        });
+      }
+      this.setTool('pen');
+    },
+
+    setTool(id) {
+      if (this.tool.id === 'select' && id !== 'select') this.view?.sel.clear();
+      if (id === 'select' && this.tool.id !== 'select' && !this._selectHinted) {
+        this._selectHinted = true;
+        notify('動かしたい線をぐるっと囲んでください。枠の中をドラッグで移動、つまみで拡大縮小できます。', 6000);
+      }
+      this.tool.id = id;
+      if (id === 'pen') {
+        this.tool.brush = this.texture;
+        this.tool.size = this.prefs.draw.size;
+        this.tool.opacity = this.prefs.draw.opacity;
+      } else if (id === 'eraser') {
+        this.tool.brush = 'eraser';
+        this.tool.size = this.prefs.eraser.size;
+        this.tool.opacity = 1;
+      } else { this.tool.brush = null; }
+      this.syncRail();
+      this.view?.redraw();
+    },
+
+    // 質感を変えても太さ・濃さ・色はそのまま。消しゴムなどを使っていたらペンに戻す
+    setTexture(id) {
+      this.texture = id;
+      localStorage.setItem('tl.texture', id);
+      this.setTool('pen');
+    },
+
+    // 選択枠の下に出す小さな操作バー
+    buildSelectionBar() {
+      const keep = el('input', { type: 'checkbox', id: 'sel-keep' });
+      keep.checked = localStorage.getItem('tl.keepWidth') !== '0';
+      this.view.sel.keepWidth = keep.checked;
+      keep.addEventListener('change', () => { this.view.sel.keepWidth = keep.checked; localStorage.setItem('tl.keepWidth', keep.checked ? '1' : '0'); });
+      const bar = el('div', { class: 'sel-bar', id: 'sel-bar', hidden: true }, [
+        el('label', { class: 'sel-keep', title: 'オン：大きさを変えても線の太さはそのまま　オフ：線の太さも一緒に変わる' }, [keep, el('span', { text: '線の太さを変えない' })]),
+        el('button', { class: 'quiet', text: '選択をやめる', onclick: () => this.view.sel.clear() }),
+      ]);
+      bar.addEventListener('pointerdown', (e) => e.stopPropagation());
+      $('#stage').append(bar);
+    },
+
+    placeSelectionBar(sb) {
+      const bar = $('#sel-bar');
+      if (!bar) return;
+      if (!sb) { bar.hidden = true; return; }
+      bar.hidden = false;
+      const st = $('#stage'), W = st.clientWidth, H = st.clientHeight;
+      const bw = bar.offsetWidth, bh = bar.offsetHeight;
+      let left = (sb[0] + sb[2]) / 2 - bw / 2, top = sb[3] + 12;
+      if (top + bh > H - 8) top = sb[1] - bh - 12;       // 下に入らなければ上に
+      if (top < 8) top = Math.min(H - bh - 8, sb[3] - bh - 8); // 上にも入らなければ枠の内側下端
+      left = Math.max(8, Math.min(W - bw - 8, left));
+      bar.style.transform = `translate(${Math.round(left)}px, ${Math.round(top)}px)`;
+    },
+
+    setColor(c) {
+      this.tool.color = c;
+      localStorage.setItem('tl.color', c);
+      if (this.tool.id !== 'pen') this.setTool('pen');
+      this.syncRail();
+    },
+
+    savePrefs() {
+      if (this.tool.id === 'eraser') this.prefs.eraser.size = this.tool.size;
+      else if (this.tool.id === 'pen') this.prefs.draw = { size: this.tool.size, opacity: this.tool.opacity };
+      else return;
+      localStorage.setItem('tl.toolPrefs', JSON.stringify(this.prefs));
+    },
+
+    syncRail() {
+      document.querySelectorAll('.tool').forEach((b) => b.setAttribute('aria-pressed', b.dataset.tool === this.tool.id));
+      document.querySelectorAll('.swatch').forEach((b) => b.setAttribute('aria-pressed', b.dataset.color === this.tool.color));
+      document.querySelectorAll('.texture-btn').forEach((b) => {
+        b.setAttribute('aria-pressed', this.tool.id === 'pen' && b.dataset.texture === this.texture);
+        b.disabled = this.tool.id === 'eraser' || !this.tool.brush;
+      });
+      $('#color-custom').value = this.tool.color;
+      const isBrush = !!this.tool.brush, erase = this.tool.id === 'eraser';
+      $('#size').disabled = !isBrush;
+      $('#opacity').disabled = !isBrush || erase;
+      $('#size').value = sliderFromSize(this.tool.size);
+      $('#opacity').value = Math.round(this.tool.opacity * 100);
+      $('#size-value').textContent = `${this.tool.size < 10 ? this.tool.size.toFixed(1) : Math.round(this.tool.size)}px`;
+      $('#opacity-value').textContent = erase ? '—' : `${Math.round(this.tool.opacity * 100)}%`;
+      for (const key of ['in', 'out']) {
+        const input = $(`#taper-${key}`), v = this.taperUI[key], px = taperPx(v);
+        input.value = v;
+        input.disabled = !isBrush || erase;
+        const label = $(`#taper-${key}-value`);
+        label.textContent = erase ? '消しゴムには効きません' : taperLabel(px);
+        label.title = px > 0 ? `画面上で約${Math.round(px)}px` : '';
+      }
+      this.drawStrokePreview();
+      $('#current-color').style.background = this.tool.color;
+    },
+
+    // いまの設定（ブラシ・色・太さ・濃さ・入り・抜き）で引いた見本の線。
+    // 画面上で約300pxの線を縮めて描くので、入り・抜きの長さと線全体の比率は実際と同じに見える。
+    drawStrokePreview() {
+      const c = $('#stroke-preview');
+      const box = c.parentElement, dpr = window.devicePixelRatio || 1;
+      const W = Math.round(box.clientWidth * dpr), H = Math.round(box.clientHeight * dpr);
+      if (!W || !H) return;
+      if (c.width !== W || c.height !== H) { c.width = W; c.height = H; }
+      const ctx = c.getContext('2d');
+      ctx.fillStyle = this.engine?.bg || '#fff';
+      ctx.fillRect(0, 0, W, H);
+      const brushId = this.tool.brush;
+      if (!brushId) return;
+      const erase = brushId === 'eraser';
+      const s = this.view?.view.s || 1;
+      const width = Math.min(H * 0.42, Math.max(1.5 * dpr, this.tool.size * s * dpr));
+      const pad = width / 2 + 4 * dpr, amp = Math.max(0, H / 2 - pad);
+      const x0 = pad, x1 = W - pad, n = Math.max(2, Math.ceil((x1 - x0) / (0.75 * dpr)));
+      const pts = new Float32Array(n * 4);
+      let len = 0;
+      for (let i = 0; i < n; i++) {
+        const t = i / (n - 1);
+        pts[i * 4] = x0 + (x1 - x0) * t;
+        pts[i * 4 + 1] = H / 2 - amp * 0.7 * Math.sin(t * Math.PI * 2);
+        pts[i * 4 + 2] = 1;
+        pts[i * 4 + 3] = i * 8;
+        if (i) len += Math.hypot(pts[i * 4] - pts[i * 4 - 4], pts[i * 4 + 1] - pts[i * 4 - 3]);
+      }
+      const g = len / 300; // 見本の線の px / 画面上の px
+      const stroke = {
+        brush: erase ? 'pen' : brushId, color: erase ? '#b4bcc4' : this.tool.color,
+        size: width, opacity: erase ? 1 : this.tool.opacity, pts,
+        taper: erase ? null : [this.tool.taper[0] * g, this.tool.taper[1] * g],
+      };
+      if (!this._pvScratch || this._pvScratch.width !== W || this._pvScratch.height !== H) this._pvScratch = TL.makeCanvas(W, H);
+      TL.brushes.drawStroke(c, this._pvScratch, stroke);
+    },
+
+    async open(id) {
+      notify('開いています…', 1500);
+      const doc = await TL.storage.getDoc(id);
+      const events = await TL.storage.loadEvents(id);
+      this.doc = doc;
+      this.engine = TL.Engine.replay(events);
+      this.writer = TL.storage.writer(id, events.length);
+      this.active = doc.activeLayer && this.engine.order.includes(doc.activeLayer) ? doc.activeLayer : this.engine.order.at(-1);
+      this._chipLayer = null;
+      $('#gallery').hidden = true;
+      $('#editor').hidden = false;
+      $('#doc-title').value = doc.name;
+      document.title = `${doc.name} — 俺のスケブ`;
+      this.view.fitted = false;
+      this.view.setEngine(this.engine);
+      this.drawStrokePreview();
+      this.view.resize();
+      this.refresh(true);
+      $('#toast').hidden = true;
+    },
+
+    async close() {
+      if (!this.doc) return gallery.show();
+      await this.writer.flush();
+      await this.saveMeta(true);
+      this.doc = null; this.engine = null;
+      gallery.show();
+    },
+
+    // すべての変更はここを通る：記録してから適用
+    commit(ev) {
+      if (!this.engine) return;
+      const res = this.engine.apply(ev);
+      this.writer.append(ev);
+      if (this.writer.error) notify('保存に失敗しています。ブラウザのストレージ容量を確認してください。', 8000);
+      this.fixActive();
+      this.refresh(!!res.structure, res.layers);
+      this.scheduleMeta();
+    },
+
+    undo() {
+      if (!this.engine?.canUndo()) return;
+      this.commit({ type: 'undo', t: Date.now(), target: this.engine.undoStack.at(-1) });
+    },
+    redo() {
+      if (!this.engine?.canRedo()) return;
+      this.commit({ type: 'redo', t: Date.now(), target: this.engine.redoStack.at(-1) });
+    },
+
+    fixActive() {
+      const o = this.engine.order;
+      if (!o.includes(this.active)) this.active = o[Math.min(o.length - 1, Math.max(0, this._lastActiveIndex ?? 0))] ?? o.at(-1);
+      this._lastActiveIndex = o.indexOf(this.active);
+    },
+
+    refresh(structure = false, layers = null) {
+      this.view.redraw();
+      $('#btn-undo').disabled = !this.engine.canUndo();
+      $('#btn-redo').disabled = !this.engine.canRedo();
+      if (structure || !this._layerRows) this.renderLayers();
+      else (layers || []).forEach((id) => this.updateLayerThumb(id));
+      this.drawRibbon();
+    },
+
+    drawRibbon() {
+      if (!this.engine || $('#editor').hidden) return;
+      const tl = TL.timelapse.build(this.engine.events);
+      TL.timelapse.drawRibbon($('#ribbon-mini'), tl, { compact: true });
+      const n = this.engine.activeStrokeCount();
+      const all = this.engine.events.filter((e) => e.type === 'stroke' || e.type === 'mesh').length;
+      $('#process-meta').textContent = `${n}本${all > n ? `（消した線 ${all - n}本）` : ''}　作業時間 ${TL.timelapse.formatMs(tl.total)}`;
+    },
+
+    // ---- レイヤー ----
+    toggleLayers() {
+      this.layersOpen = !this.layersOpen;
+      $('#layers-panel').hidden = !this.layersOpen;
+      $('#btn-layers').setAttribute('aria-pressed', this.layersOpen);
+    },
+
+    renderLayers() {
+      const list = $('#layer-list');
+      list.replaceChildren();
+      this._layerRows = new Map();
+      const order = [...this.engine.order].reverse();
+      for (const id of order) {
+        const L = this.engine.layers.get(id);
+        const thumb = el('canvas', { class: 'layer-thumb', width: 64, height: Math.max(16, Math.round((64 * this.engine.height) / this.engine.width)) });
+        const name = el('span', { class: 'layer-name', text: L.name });
+        const row = el('li', { class: 'layer-row', role: 'option', 'aria-selected': String(id === this.active), tabindex: 0,
+          onclick: () => { this.active = id; this._lastActiveIndex = this.engine.order.indexOf(id); this.renderLayers(); },
+          onkeydown: (e) => { if (e.key === 'Enter') row.click(); },
+        }, [
+          el('button', { class: 'layer-eye', title: L.visible ? '隠す' : '表示する', 'aria-label': L.visible ? 'レイヤーを隠す' : 'レイヤーを表示する',
+            onclick: (e) => { e.stopPropagation(); this.layerProps(id, { visible: !L.visible }); } }, [icon(L.visible ? 'eye' : 'eyeOff')]),
+          thumb, name,
+          el('span', { class: 'layer-mark', title: '描く先', 'aria-hidden': 'true' }, id === this.active ? [icon('pencil')] : []),
+        ]);
+        row.classList.toggle('hidden-layer', !L.visible);
+        name.addEventListener('dblclick', (e) => {
+          e.stopPropagation();
+          const input = el('input', { class: 'layer-rename', value: L.name });
+          name.replaceWith(input);
+          input.focus(); input.select();
+          const done = () => { const v = input.value.trim(); if (v && v !== L.name) this.layerProps(id, { name: v }); else this.renderLayers(); };
+          input.addEventListener('blur', done, { once: true });
+          input.addEventListener('keydown', (k) => { if (k.key === 'Enter') input.blur(); if (k.key === 'Escape') { input.value = L.name; input.blur(); } });
+        });
+        list.append(row);
+        this._layerRows.set(id, { row, thumb });
+        this.updateLayerThumb(id);
+      }
+      const L = this.engine.layers.get(this.active);
+      $('#layer-opacity').value = Math.round((L?.opacity ?? 1) * 100);
+      $('#layer-opacity-label').textContent = L ? `「${L.name}」の濃さ` : 'レイヤーの濃さ';
+      $('#active-layer-name').textContent = L?.name ?? '';
+      const chip = $('#active-layer-chip');
+      chip.title = L ? `描く先：${L.name}${L.visible ? '' : '（非表示）'}　クリックでレイヤー一覧を${this.layersOpen ? '閉じる' : '開く'}` : '';
+      if (this._chipLayer && this._chipLayer !== this.active) { chip.classList.remove('flash'); void chip.offsetWidth; chip.classList.add('flash'); }
+      this._chipLayer = this.active;
+      $('#layer-del').disabled = this.engine.order.length <= 1;
+      const i = this.engine.order.indexOf(this.active);
+      $('#layer-up').disabled = i >= this.engine.order.length - 1;
+      $('#layer-down').disabled = i <= 0;
+    },
+
+    updateLayerThumb(id) {
+      const r = this._layerRows?.get(id);
+      const L = this.engine.layers.get(id);
+      if (!r || !L) return;
+      const c = r.thumb, ctx = c.getContext('2d');
+      ctx.clearRect(0, 0, c.width, c.height);
+      ctx.drawImage(L.canvas, 0, 0, c.width, c.height);
+      if (id === this.active) {
+        const t = $('#active-layer-thumb'), tc = t.getContext('2d');
+        const k = Math.min(t.width / L.canvas.width, t.height / L.canvas.height);
+        const w = L.canvas.width * k, h = L.canvas.height * k;
+        tc.clearRect(0, 0, t.width, t.height);
+        tc.drawImage(L.canvas, (t.width - w) / 2, (t.height - h) / 2, w, h);
+      }
+    },
+
+    layerProps(id, props) { this.commit({ type: 'layer-props', t: Date.now(), layer: id, props }); },
+    addLayer() {
+      const n = this.engine.layers.size + 1;
+      const id = TL.uid();
+      const index = this.engine.order.indexOf(this.active) + 1;
+      this.commit({ type: 'layer-add', id: TL.uid(), t: Date.now(), layer: id, name: `レイヤー ${n}`, index });
+      this.active = id;
+      this.renderLayers();
+    },
+    deleteLayer() {
+      if (this.engine.order.length <= 1) return;
+      this._lastActiveIndex = Math.max(0, this.engine.order.indexOf(this.active) - 1);
+      this.commit({ type: 'layer-delete', id: TL.uid(), t: Date.now(), layer: this.active });
+    },
+    moveLayer(dir) {
+      const i = this.engine.order.indexOf(this.active), to = i + dir;
+      if (to < 0 || to >= this.engine.order.length) return;
+      this.commit({ type: 'layer-move', id: TL.uid(), t: Date.now(), layer: this.active, to });
+    },
+    clearLayer() {
+      this.commit({ type: 'layer-clear', id: TL.uid(), t: Date.now(), layer: this.active });
+    },
+
+    // ---- 保存 ----
+    scheduleMeta() {
+      clearTimeout(this._metaTimer);
+      this._metaTimer = setTimeout(() => this.saveMeta(), 1500);
+    },
+    async saveMeta(final = false) {
+      clearTimeout(this._metaTimer);
+      if (!this.doc) return;
+      const e = this.engine;
+      const tw = 480, th = Math.round((tw * e.height) / e.width);
+      const c = TL.makeCanvas(tw, th), ctx = c.getContext('2d');
+      ctx.scale(tw / e.width, th / e.height);
+      ctx.imageSmoothingQuality = 'high';
+      e.composite(ctx);
+      const thumb = await new Promise((res) => c.toBlob(res, 'image/png'));
+      Object.assign(this.doc, { updated: Date.now(), strokes: e.activeStrokeCount(), thumb, activeLayer: this.active });
+      await TL.storage.putDoc({ ...this.doc });
+      if (final) await this.writer.flush();
+    },
+    async rename(name) {
+      name = name.trim() || '無題';
+      this.doc.name = name;
+      $('#doc-title').value = name;
+      document.title = `${name} — 俺のスケブ`;
+      await TL.storage.putDoc({ ...this.doc });
+    },
+
+    exportPng() {
+      const e = this.engine;
+      const c = TL.makeCanvas(e.width, e.height);
+      e.composite(c.getContext('2d'));
+      c.toBlob((b) => TL.fileio.download(b, `${TL.fileio.safeName(this.doc.name)}.png`), 'image/png');
+    },
+
+    onKey(e) {
+      if ($('#editor').hidden || !this.engine) return;
+      if (/INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName) && document.activeElement.type !== 'range') return;
+      if (!$('#timelapse').hidden) { if (e.key === 'Escape') timelapse.close(); if (e.code === 'Space') { e.preventDefault(); timelapse.togglePlay(); } return; }
+      const mod = e.metaKey || e.ctrlKey;
+      const k = e.key.toLowerCase();
+      if (mod && k === 'z') { e.preventDefault(); e.shiftKey ? this.redo() : this.undo(); return; }
+      if (mod && k === 'y') { e.preventDefault(); this.redo(); return; }
+      if (mod && (k === '0')) { e.preventDefault(); this.view.fit(); return; }
+      if (mod && (k === '=' || k === '+' || k === ';')) { e.preventDefault(); this.view.zoomAt(1.25); return; }
+      if (mod && k === '-') { e.preventDefault(); this.view.zoomAt(0.8); return; }
+      if (mod && k === 's') { e.preventDefault(); this.saveMeta(true).then(() => notify('保存しました。描いた内容は自動でも保存されています。')); return; }
+      if (mod) return;
+      if (e.key === 'Escape' && this.view.sel.cancel()) return;
+      const tex = TEXTURES.find((t) => t.key === k);
+      if (tex) { this.setTexture(tex.id); return; }
+      const map = { e: 'eraser', h: 'hand', s: 'select' };
+      if (map[k]) { this.setTool(map[k]); return; }
+      if (k === '[' || k === ']') {
+        if (!this.tool.brush) return;
+        const v = sliderFromSize(this.tool.size) + (k === ']' ? 4 : -4);
+        this.tool.size = sizeFromSlider(Math.max(0, Math.min(100, v)));
+        this.savePrefs(); this.syncRail(); this.view.redraw();
+      }
+    },
+  };
+
+  // 太さスライダーは対数目盛り（0..100 → 0.5..120px）
+  // 入り・抜き：スライダー 0–100 → 画面上の px（0–240、短い側を細かく調整できるよう2乗）
+  const taperPx = (v) => Math.round(240 * (v / 100) ** 2 * 10) / 10;
+  const taperLabel = (px) => (px <= 0 ? 'なし' : px < 30 ? '短め' : px < 90 ? 'ふつう' : px < 170 ? '長め' : 'とても長い');
+  const sizeFromSlider = (v) => Math.round(0.5 * Math.pow(240, v / 100) * 10) / 10;
+  const sliderFromSize = (s) => Math.round((Math.log(s / 0.5) / Math.log(240)) * 100);
+
+  // ---------------------------------------------------------------- タイムラプス
+  const timelapse = {
+    playing: false, head: 0, tl: null, renderer: null, rect: null,
+
+    init() {
+      $('#tl-close').onclick = () => this.close();
+      $('#tl-play').onclick = () => this.togglePlay();
+      $('#tl-export').onclick = () => this.export();
+      $('#tl-cancel').onclick = () => this.abort?.abort();
+      for (const id of ['tl-mode', 'tl-crop']) $('#' + id).addEventListener('change', () => this.rebuild());
+      $('#tl-seconds').addEventListener('change', () => this.updateMeta());
+      $('#tl-res').addEventListener('change', () => this.updateMeta());
+      const rib = $('#ribbon-full');
+      const seek = (e) => {
+        const r = rib.getBoundingClientRect();
+        this.head = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * this.tl.total;
+        this.render();
+      };
+      rib.addEventListener('pointerdown', (e) => { this.pause(); rib.setPointerCapture(e.pointerId); seek(e); rib.onpointermove = seek; });
+      rib.addEventListener('pointerup', () => (rib.onpointermove = null));
+      new ResizeObserver(() => this.render()).observe($('#tl-stage'));
+    },
+
+    open() {
+      if (!editor.engine) return;
+      $('#timelapse').hidden = false;
+      const total = TL.timelapse.build(editor.engine.events).total;
+      // 既定の長さ：作業時間に応じて 15〜60 秒
+      $('#tl-seconds').value = Math.round(Math.min(60, Math.max(15, total / 1000 / 40)));
+      this.rebuild();
+      this.head = this.tl.total;
+      this.render();
+      $('#tl-play').focus();
+    },
+
+    close() {
+      this.pause();
+      this.abort?.abort();
+      $('#timelapse').hidden = true;
+      editor.view.redraw();
+    },
+
+    rebuild() {
+      const mode = $('#tl-mode').value;
+      this.tl = TL.timelapse.build(editor.engine.events, { mode });
+      this.renderer = new TL.timelapse.Renderer(this.tl);
+      const e = editor.engine;
+      this.rect = $('#tl-crop').value === 'content' ? TL.timelapse.contentRect(this.tl, e.width, e.height) : { x: 0, y: 0, w: e.width, h: e.height };
+      this.head = Math.min(this.head, this.tl.total);
+      this.updateMeta();
+      this.render();
+    },
+
+    outputSize() {
+      const res = $('#tl-res').value;
+      let w = res === 'source' ? this.rect.w : +res;
+      // 縦長の絵は高さ基準にする
+      if (res !== 'source' && this.rect.h > this.rect.w) w = (+res * this.rect.w) / this.rect.h;
+      w = Math.round(w / 2) * 2;
+      return { w, h: Math.round((w * this.rect.h) / this.rect.w / 2) * 2 };
+    },
+
+    updateMeta() {
+      const { w, h } = this.outputSize();
+      const strokes = this.tl.items.filter((i) => i.ev.type === 'stroke' || i.ev.type === 'mesh').length;
+      const undos = this.tl.items.filter((i) => i.ev.type === 'undo').length;
+      $('#tl-meta').textContent = `作業時間 ${TL.timelapse.formatMs(this.tl.total)}　${strokes}本の線${undos ? `・取り消し ${undos}回` : ''}　→　${$('#tl-seconds').value}秒の動画（${w}×${h}）`;
+    },
+
+    render() {
+      if (!this.tl || $('#timelapse').hidden) return;
+      const stage = $('#tl-stage'), c = $('#tl-canvas');
+      const sr = stage.getBoundingClientRect();
+      const dpr = window.devicePixelRatio || 1;
+      const k = Math.min((sr.width - 48) / this.rect.w, (sr.height - 48) / this.rect.h);
+      const cw = Math.max(1, Math.round(this.rect.w * k)), ch = Math.max(1, Math.round(this.rect.h * k));
+      c.style.width = `${cw}px`; c.style.height = `${ch}px`;
+      if (c.width !== Math.round(cw * dpr)) { c.width = Math.round(cw * dpr); c.height = Math.round(ch * dpr); }
+      this.renderer.seek(this.head);
+      this.renderer.draw(c, this.rect);
+      TL.timelapse.drawRibbon($('#ribbon-full'), this.tl, { playhead: this.head });
+      const secs = +$('#tl-seconds').value || 30;
+      $('#tl-time').textContent = `${(this.head / Math.max(1, this.tl.total) * secs).toFixed(1)} / ${secs}秒`;
+    },
+
+    togglePlay() { this.playing ? this.pause() : this.play(); },
+    play() {
+      if (this.head >= this.tl.total) this.head = 0;
+      this.playing = true;
+      $('#tl-play').textContent = '一時停止';
+      let last = performance.now();
+      const step = (now) => {
+        if (!this.playing) return;
+        const secs = +$('#tl-seconds').value || 30;
+        this.head = Math.min(this.tl.total, this.head + ((now - last) / 1000) * (this.tl.total / secs));
+        last = now;
+        this.render();
+        if (this.head >= this.tl.total) { this.pause(); return; }
+        requestAnimationFrame(step);
+      };
+      requestAnimationFrame(step);
+    },
+    pause() {
+      this.playing = false;
+      $('#tl-play').textContent = '再生';
+    },
+
+    async export() {
+      this.pause();
+      const { w } = this.outputSize();
+      const secs = Math.max(3, Math.min(600, +$('#tl-seconds').value || 30));
+      const prog = $('#tl-progress');
+      $('#tl-export').hidden = true; $('#tl-exporting').hidden = false;
+      this.abort = new AbortController();
+      try {
+        const res = await TL.timelapse.exportVideo(this.tl, {
+          rect: this.rect, width: w, seconds: secs, fps: 30, hold: 2.5, signal: this.abort.signal,
+          onProgress: (p) => { prog.value = p; $('#tl-progress-label').textContent = `${Math.round(p * 100)}%`; },
+        });
+        TL.fileio.download(res.blob, `${TL.fileio.safeName(editor.doc.name)}_timelapse.${res.ext}`);
+        notify(res.ext === 'mp4' ? 'MP4を書き出しました。' : 'このブラウザはMP4に対応していないため、WebMで書き出しました。', 5000);
+      } catch (e) {
+        if (e.name !== 'AbortError') { console.error(e); notify(`書き出せませんでした：${e.message}`, 8000); }
+        else notify('書き出しを中止しました。');
+      } finally {
+        $('#tl-export').hidden = false; $('#tl-exporting').hidden = true;
+        this.abort = null;
+        this.render();
+      }
+    },
+  };
+
+  // ---------------------------------------------------------------- 起動
+  async function boot() {
+    editor.init();
+    timelapse.init();
+    $('#btn-new').onclick = () => newDocDialog();
+    $('#btn-import').onclick = () => $('#file-import').click();
+    $('#file-import').addEventListener('change', (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) importProjectFile(f); });
+    $('#new-form').addEventListener('submit', async (e) => {
+      if (e.submitter?.value !== 'create') return;
+      const fd = new FormData(e.target);
+      const p = PRESETS[+fd.get('size')], paper = PAPERS[+fd.get('paper')];
+      const name = ($('#new-name').value || '').trim() || `${fmtDate(Date.now())}の絵`;
+      const id = await createDoc(name, p.w(), p.h(), paper.color);
+      editor.open(id);
+    });
+    window.addEventListener('beforeunload', () => { if (editor.doc) editor.saveMeta(); });
+    document.addEventListener('visibilitychange', () => { if (document.hidden && editor.doc) editor.saveMeta(); });
+    if (!window.indexedDB) { notify('このブラウザでは保存機能が使えません。', 10000); return; }
+    await TL.storage.open();
+    // 容量が逼迫してもブラウザに記録を消されないよう、永続化を求める
+    navigator.storage?.persist?.().catch(() => {});
+    gallery.show();
+  }
+  TL.app = { editor, timelapse, gallery };
+  boot();
+})();

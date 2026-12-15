@@ -1,0 +1,186 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+  <title>俺のスケブ</title>
+  <link rel="stylesheet" href="css/style.css">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 32 32%22%3E%3Crect x=%224%22 y=%223%22 width=%2224%22 height=%2226%22 rx=%222%22 fill=%22%23fff%22 stroke=%22%2322262a%22 stroke-width=%222%22/%3E%3Cpath d=%22M9 21c3-8 7-10 14-11%22 fill=%22none%22 stroke=%22%232f7fa8%22 stroke-width=%222.5%22 stroke-linecap=%22round%22/%3E%3C/svg%3E">
+</head>
+<body>
+  <!-- 作品一覧 -->
+  <section id="gallery" class="screen" hidden>
+    <header class="gallery-head">
+      <h1>スケッチ帳</h1>
+      <div class="gallery-actions">
+        <button id="btn-import" class="quiet">ファイルから読み込む</button>
+        <button id="btn-new" class="primary">新しい絵</button>
+      </div>
+    </header>
+    <main id="gallery-grid" class="gallery-grid"></main>
+    <input id="file-import" type="file" accept=".tlsketch,.json,application/json,application/gzip" hidden>
+  </section>
+
+  <!-- エディタ -->
+  <section id="editor" class="screen" hidden>
+    <header class="topbar">
+      <button id="btn-back" class="quiet back">作品一覧</button>
+      <input id="doc-title" class="doc-title" aria-label="絵の名前" spellcheck="false">
+      <div class="spacer"></div>
+      <div class="group" role="group" aria-label="取り消し">
+        <button id="btn-undo" class="quiet icon-btn" title="取り消す（⌘Z）" aria-label="取り消す">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14L4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg>
+        </button>
+        <button id="btn-redo" class="quiet icon-btn" title="やり直す（⇧⌘Z）" aria-label="やり直す">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 14l5-5-5-5"/><path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13"/></svg>
+        </button>
+      </div>
+      <button id="zoom-label" class="quiet zoom" title="全体を表示（⌘0）">100%</button>
+      <button id="btn-layers" class="quiet" aria-pressed="true">レイヤー</button>
+      <button id="btn-export-png" class="quiet">PNGで保存</button>
+      <button id="btn-timelapse" class="primary">タイムラプス</button>
+    </header>
+
+    <div class="workspace">
+      <aside class="rail" aria-label="道具">
+        <div id="tools" class="tools"></div>
+        <button id="active-layer-chip" class="active-layer-chip" title="描く先のレイヤー（クリックでレイヤー一覧を開く）">
+          <span class="chip-head">描く先</span>
+          <span class="chip-body"><canvas id="active-layer-thumb" class="chip-thumb" width="32" height="24"></canvas><span id="active-layer-name" class="chip-name"></span></span>
+        </button>
+        <div class="rail-block">
+          <div class="stroke-preview" title="いまの設定で引いた線の見本"><canvas id="stroke-preview" aria-label="線の見本"></canvas></div>
+          <div class="texture" role="group" aria-labelledby="texture-head">
+            <span class="slider-head"><span id="texture-head">質感</span></span>
+            <div id="textures" class="texture-btns"></div>
+          </div>
+          <label class="slider">
+            <span class="slider-head"><span>太さ</span><span id="size-value" class="num"></span></span>
+            <input id="size" type="range" min="0" max="100" step="1">
+          </label>
+          <label class="slider">
+            <span class="slider-head"><span>濃さ</span><span id="opacity-value" class="num"></span></span>
+            <input id="opacity" type="range" min="5" max="100" step="1">
+          </label>
+          <label class="slider" title="描き始めを細くする長さ">
+            <span class="slider-head"><span>入り</span><span id="taper-in-value"></span></span>
+            <input id="taper-in" type="range" min="0" max="100" step="1">
+          </label>
+          <label class="slider" title="描き終わりを細くする長さ">
+            <span class="slider-head"><span>抜き</span><span id="taper-out-value"></span></span>
+            <input id="taper-out" type="range" min="0" max="100" step="1">
+          </label>
+        </div>
+        <div class="rail-block">
+          <div id="swatches" class="swatches"></div>
+          <label class="custom-color" title="ほかの色を選ぶ">
+            <span id="current-color" class="current-color"></span>
+            <span>ほかの色</span>
+            <input id="color-custom" type="color">
+          </label>
+          <p class="hint">Option を押しながらクリックで絵から色を拾えます</p>
+        </div>
+      </aside>
+
+      <div id="stage" class="stage"></div>
+
+      <aside id="layers-panel" class="layers" aria-label="レイヤー">
+        <ol id="layer-list" class="layer-list" role="listbox" aria-label="レイヤー一覧"></ol>
+        <label class="slider layer-opacity">
+          <span class="slider-head"><span id="layer-opacity-label">レイヤーの濃さ</span></span>
+          <input id="layer-opacity" type="range" min="0" max="100" step="1">
+        </label>
+        <div class="layer-actions">
+          <button id="layer-add" class="quiet">追加</button>
+          <button id="layer-up" class="quiet" title="ひとつ上へ">上へ</button>
+          <button id="layer-down" class="quiet" title="ひとつ下へ">下へ</button>
+          <button id="layer-clear" class="quiet">消去</button>
+          <button id="layer-del" class="quiet danger">削除</button>
+        </div>
+      </aside>
+    </div>
+
+    <footer class="process" title="制作過程。クリックでタイムラプスを開きます">
+      <canvas id="ribbon-mini" class="ribbon-mini"></canvas>
+      <span id="process-meta" class="process-meta num"></span>
+    </footer>
+
+    <!-- タイムラプス -->
+    <div id="timelapse" class="tl" hidden>
+      <div id="tl-stage" class="tl-stage"><canvas id="tl-canvas" class="tl-canvas"></canvas></div>
+      <div class="tl-transport">
+        <button id="tl-play" class="primary tl-play">再生</button>
+        <span id="tl-time" class="tl-time num"></span>
+        <canvas id="ribbon-full" class="ribbon-full" aria-label="制作過程のタイムライン。クリックかドラッグで移動"></canvas>
+        <button id="tl-close" class="quiet">閉じる</button>
+      </div>
+      <div class="tl-settings">
+        <label>内容
+          <select id="tl-mode">
+            <option value="all">全部（消した線・取り消した操作も含む）</option>
+            <option value="final">完成図に残った線だけ</option>
+          </select>
+        </label>
+        <label>範囲
+          <select id="tl-crop">
+            <option value="content">描いたところ</option>
+            <option value="full">キャンバス全体</option>
+          </select>
+        </label>
+        <label>長さ
+          <span class="with-unit"><input id="tl-seconds" type="number" min="3" max="600" step="1" value="30"> 秒</span>
+        </label>
+        <label>解像度
+          <select id="tl-res">
+            <option value="1080">1080</option>
+            <option value="1440">1440</option>
+            <option value="720">720</option>
+            <option value="source">原寸</option>
+          </select>
+        </label>
+        <div class="spacer"></div>
+        <span id="tl-meta" class="tl-meta num"></span>
+        <button id="tl-export" class="primary">MP4を書き出す</button>
+        <span id="tl-exporting" class="tl-exporting" hidden>
+          <progress id="tl-progress" max="1" value="0"></progress>
+          <span id="tl-progress-label" class="num">0%</span>
+          <button id="tl-cancel" class="quiet">中止</button>
+        </span>
+      </div>
+    </div>
+  </section>
+
+  <dialog id="dlg-new" class="dialog">
+    <form id="new-form" method="dialog">
+      <h2>新しい絵</h2>
+      <label class="field">名前
+        <input id="new-name" placeholder="あとから変えられます" autocomplete="off">
+      </label>
+      <fieldset>
+        <legend>大きさ</legend>
+        <div id="new-sizes" class="choices"></div>
+      </fieldset>
+      <fieldset>
+        <legend>紙の色</legend>
+        <div id="new-papers" class="choices row"></div>
+      </fieldset>
+      <div class="dialog-actions">
+        <button value="cancel" class="quiet" formnovalidate>やめる</button>
+        <button value="create" class="primary">描きはじめる</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div id="toast" class="toast" role="status" hidden></div>
+
+  <script src="vendor/mp4-muxer.js"></script>
+  <script src="js/storage.js"></script>
+  <script src="js/brushes.js"></script>
+  <script src="js/engine.js"></script>
+  <script src="js/timelapse.js"></script>
+  <script src="js/fileio.js"></script>
+  <script src="js/selection.js"></script>
+  <script src="js/canvas-view.js"></script>
+  <script src="js/main.js"></script>
+</body>
+</html>

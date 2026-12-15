@@ -1,0 +1,281 @@
+// タイムラプス：操作ログ → 時間軸 → 任意時刻のフレーム → MP4
+'use strict';
+window.TL = window.TL || {};
+
+TL.timelapse = (() => {
+  const SESSION_GAP = 10 * 60 * 1000; // これ以上手が止まったら別セッション扱い
+
+  // 最終的に残った操作の id 集合（undo されたままの操作を除く）
+  function finalState(events) {
+    const e = TL.Engine.replay(events, { render: false });
+    const ids = new Set();
+    for (const [id, op] of e.ops) if (op.active) ids.add(id);
+    return { ids, engine: e };
+  }
+
+  // mode: 'all'   = 描いて消した過程も含めて全部
+  //       'final' = 最終的に残ったものだけ（undo された操作と undo/redo 自体を除く）。
+  //                 移動・拡大縮小した線は、最初から最終的な位置・大きさで描く
+  // gapCap: 手が止まっていた時間をこの ms までに詰める
+  function build(events, { mode = 'all', gapCap = 600 } = {}) {
+    const { ids: alive, engine: fin } = finalState(events);
+    let src = events;
+    if (mode === 'final') {
+      src = events.filter((ev) => {
+        if (ev.type === 'undo' || ev.type === 'redo' || ev.type === 'transform') return false;
+        if (ev.id && !alive.has(ev.id)) return false;
+        return true;
+      }).map((ev) => fin.ops.get(ev.id)?.view || ev);
+    }
+    // 移動・拡大縮小後の位置も、描かれた範囲に含める
+    const moved = [];
+    for (const op of fin.ops.values()) if (op.view) moved.push(op.view);
+    const items = [];
+    const sessions = [];
+    let tau = 0, prevEnd = null;
+    for (const ev of src) {
+      const gap = prevEnd == null ? 0 : ev.t - prevEnd;
+      if (prevEnd == null || gap > SESSION_GAP) sessions.push({ start: tau + (prevEnd == null ? 0 : Math.min(gap, gapCap)), real: ev.t });
+      tau += Math.max(0, Math.min(gap, gapCap));
+      const dur = ev.type === 'stroke' || ev.type === 'mesh' ? TL.brushes.duration(ev) : 0;
+      items.push({ ev, start: tau, dur, alive: !ev.id || alive.has(ev.id) });
+      tau += dur;
+      prevEnd = (ev.t || 0) + dur;
+    }
+    return { items, total: tau, sessions, events: src, moved };
+  }
+
+  // 描かれた範囲（消したものも含めて全ストロークの外接矩形）
+  function contentRect(timeline, width, height, padRatio = 0.05) {
+    let b = [Infinity, Infinity, -Infinity, -Infinity];
+    for (const ev of [...timeline.items.map((it) => it.ev), ...(timeline.moved || [])]) {
+      if (ev.type !== 'stroke' && ev.type !== 'mesh') continue;
+      const s = TL.brushes.strokeBounds(ev);
+      if (!s) continue;
+      b = [Math.min(b[0], s[0]), Math.min(b[1], s[1]), Math.max(b[2], s[2]), Math.max(b[3], s[3])];
+    }
+    if (!isFinite(b[0])) return { x: 0, y: 0, w: width, h: height };
+    const pad = Math.max(b[2] - b[0], b[3] - b[1]) * padRatio;
+    const x0 = Math.max(0, b[0] - pad), y0 = Math.max(0, b[1] - pad);
+    const x1 = Math.min(width, b[2] + pad), y1 = Math.min(height, b[3] + pad);
+    return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
+  }
+
+  // 任意の時刻の絵を作るレンダラ。前に進むときは差分だけ適用、戻るときは最初から再生し直す。
+  class Renderer {
+    constructor(timeline) {
+      this.tl = timeline;
+      this.reset();
+    }
+    reset() {
+      this.engine = new TL.Engine();
+      this.idx = 0;
+      this.pending = null;
+      this.lastBox = null;
+    }
+    seek(T) {
+      const items = this.tl.items;
+      if (this.idx > 0) {
+        const last = items[this.idx - 1];
+        if (last.start + last.dur > T && this.idx > 1) this.reset();
+      }
+      while (this.idx < items.length && items[this.idx].start + items[this.idx].dur <= T) {
+        this.engine.apply(items[this.idx].ev);
+        this.idx++;
+      }
+      this.pending = null;
+      const cur = items[this.idx];
+      if (this.idx === 0 && cur && cur.ev.type === 'init') { this.engine.apply(cur.ev); this.idx++; }
+      const it = items[this.idx];
+      if (it && (it.ev.type === 'stroke' || it.ev.type === 'mesh') && it.start <= T && this.engine.width) {
+        this._preparePending(it.ev, TL.brushes.progress(it.ev, T - it.start));
+      }
+    }
+    _preparePending(ev, upto) {
+      const e = this.engine;
+      if (!this.pcanvas) { this.pcanvas = TL.makeCanvas(e.width, e.height); this.work = TL.makeCanvas(e.width, e.height); }
+      const pctx = this.pcanvas.getContext('2d');
+      if (this.lastBox) pctx.clearRect(...this.lastBox);
+      const box = TL.brushes.buildStroke(this.pcanvas, ev, upto);
+      this.lastBox = box;
+      if (!box) return;
+      const L = e.layers.get(ev.layer);
+      if (!L) return;
+      if (TL.brushes.BRUSHES[ev.brush]?.erase) {
+        const w = this.work.getContext('2d');
+        w.globalCompositeOperation = 'copy';
+        w.drawImage(L.canvas, 0, 0);
+        w.globalCompositeOperation = 'destination-out';
+        w.drawImage(this.pcanvas, box[0], box[1], box[2], box[3], box[0], box[1], box[2], box[3]);
+        w.globalCompositeOperation = 'source-over';
+        this.pending = { layerId: L.id, work: this.work };
+      } else {
+        this.pending = { layerId: L.id, canvas: this.pcanvas, opacity: ev.opacity };
+      }
+    }
+    // rect（キャンバス座標）を out の大きさに合わせて描く
+    draw(out, rect) {
+      const ctx = out.getContext('2d');
+      const s = out.width / rect.w;
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.fillStyle = this.engine.bg || '#fff';
+      ctx.fillRect(0, 0, out.width, out.height);
+      if (!this.engine.width) return;
+      ctx.setTransform(s, 0, 0, s, -rect.x * s, -rect.y * s);
+      ctx.imageSmoothingQuality = 'high';
+      this.engine.composite(ctx, { pending: this.pending });
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+    }
+  }
+
+  // 再生時刻 f(0..1) → 時間軸上の時刻
+  function frameTimes(timeline, seconds, fps, hold) {
+    const n = Math.max(2, Math.round(seconds * fps));
+    const times = [];
+    for (let i = 0; i < n; i++) times.push((i / (n - 1)) * timeline.total);
+    for (let i = 0; i < Math.round(hold * fps); i++) times.push(timeline.total);
+    return times;
+  }
+
+  const AVC_CODECS = ['avc1.640033', 'avc1.640028', 'avc1.4d0033', 'avc1.42003e', 'avc1.42001f'];
+
+  async function pickEncoderConfig(width, height, fps) {
+    if (typeof VideoEncoder === 'undefined') return null;
+    for (const codec of AVC_CODECS) {
+      const config = { codec, width, height, framerate: fps, bitrate: Math.round(width * height * fps * 0.12), avc: { format: 'avc' } };
+      try {
+        const r = await VideoEncoder.isConfigSupported(config);
+        if (r.supported) return config;
+      } catch (_) { /* 次を試す */ }
+    }
+    return null;
+  }
+
+  // MP4 書き出し。onProgress(0..1)、signal で中断
+  async function exportVideo(timeline, { rect, width, seconds = 30, fps = 30, hold = 2.5, onProgress, signal }) {
+    const w = Math.round(width / 2) * 2;
+    const h = Math.round((w * rect.h) / rect.w / 2) * 2;
+    const out = TL.makeCanvas(w, h);
+    const r = new Renderer(timeline);
+    const times = frameTimes(timeline, seconds, fps, hold);
+    const config = await pickEncoderConfig(w, h, fps);
+    if (!config) return exportWebm({ r, out, rect, times, fps, onProgress, signal });
+
+    const muxer = new Mp4Muxer.Muxer({
+      target: new Mp4Muxer.ArrayBufferTarget(),
+      video: { codec: 'avc', width: w, height: h, frameRate: fps },
+      fastStart: 'in-memory',
+    });
+    let failure = null;
+    const enc = new VideoEncoder({
+      output: (chunk, meta) => muxer.addVideoChunk(chunk, meta),
+      error: (e) => { failure = e; },
+    });
+    enc.configure(config);
+    for (let i = 0; i < times.length; i++) {
+      if (signal?.aborted) { enc.close(); throw new DOMException('中断しました', 'AbortError'); }
+      if (failure) throw failure;
+      r.seek(times[i]);
+      r.draw(out, rect);
+      const frame = new VideoFrame(out, { timestamp: Math.round((i * 1e6) / fps), duration: Math.round(1e6 / fps) });
+      enc.encode(frame, { keyFrame: i % (fps * 2) === 0 });
+      frame.close();
+      if (enc.encodeQueueSize > 8) await new Promise((res) => enc.addEventListener('dequeue', res, { once: true }));
+      if (i % 5 === 0) { onProgress?.(i / times.length); await new Promise((res) => setTimeout(res, 0)); }
+    }
+    await enc.flush();
+    if (failure) throw failure;
+    muxer.finalize();
+    onProgress?.(1);
+    return { blob: new Blob([muxer.target.buffer], { type: 'video/mp4' }), ext: 'mp4', width: w, height: h };
+  }
+
+  // WebCodecs が使えない環境向け：実時間で録画する
+  async function exportWebm({ r, out, rect, times, fps, onProgress, signal }) {
+    const stream = out.captureStream(0);
+    const track = stream.getVideoTracks()[0];
+    const rec = new MediaRecorder(stream, { mimeType: 'video/webm', videoBitsPerSecond: 8e6 });
+    const chunks = [];
+    rec.ondataavailable = (e) => e.data.size && chunks.push(e.data);
+    const done = new Promise((res) => (rec.onstop = res));
+    rec.start();
+    for (let i = 0; i < times.length; i++) {
+      if (signal?.aborted) { rec.stop(); throw new DOMException('中断しました', 'AbortError'); }
+      r.seek(times[i]);
+      r.draw(out, rect);
+      track.requestFrame();
+      onProgress?.(i / times.length);
+      await new Promise((res) => setTimeout(res, 1000 / fps));
+    }
+    rec.stop();
+    await done;
+    return { blob: new Blob(chunks, { type: 'video/webm' }), ext: 'webm', width: out.width, height: out.height };
+  }
+
+  // ---- 制作過程のリボン ----
+  // canvas に時間軸を描く。stroke はその色の目盛り、undo で消えた操作は薄く、消しゴムは灰色の短い目盛り。
+  function drawRibbon(canvas, timeline, { playhead = null, compact = false } = {}) {
+    const dpr = window.devicePixelRatio || 1;
+    const cw = canvas.clientWidth, ch = canvas.clientHeight;
+    if (canvas.width !== Math.round(cw * dpr) || canvas.height !== Math.round(ch * dpr)) {
+      canvas.width = Math.round(cw * dpr); canvas.height = Math.round(ch * dpr);
+    }
+    const ctx = canvas.getContext('2d');
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, cw, ch);
+    const total = Math.max(1, timeline.total);
+    const top = compact ? 3 : 14, bottom = ch - (compact ? 3 : 6);
+    const X = (t) => (t / total) * cw;
+
+    // セッションの区切り
+    ctx.font = '11px system-ui, sans-serif';
+    ctx.textBaseline = 'top';
+    timeline.sessions.forEach((s, i) => {
+      const x = X(s.start);
+      if (i > 0) {
+        ctx.fillStyle = 'rgba(35,39,43,0.35)';
+        ctx.fillRect(Math.round(x) - 1, 0, 1, ch);
+      }
+      if (!compact) {
+        const d = new Date(s.real);
+        ctx.fillStyle = 'rgba(35,39,43,0.6)';
+        ctx.fillText(`${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`, x + 4, 1);
+      }
+    });
+
+    for (const it of timeline.items) {
+      const ev = it.ev;
+      if (ev.type === 'stroke' || ev.type === 'mesh') {
+        const x = X(it.start), w = Math.max(1, X(it.start + it.dur) - x);
+        const erase = TL.brushes.BRUSHES[ev.brush]?.erase;
+        if (erase) {
+          ctx.fillStyle = it.alive ? 'rgba(107,115,123,0.75)' : 'rgba(107,115,123,0.25)';
+          ctx.fillRect(x, bottom - (bottom - top) * 0.35, w, (bottom - top) * 0.35);
+        } else {
+          ctx.globalAlpha = it.alive ? 1 : 0.22;
+          ctx.fillStyle = ev.color;
+          ctx.fillRect(x, top, w, bottom - top);
+          ctx.globalAlpha = 1;
+        }
+      } else if (ev.type === 'undo' && !compact) {
+        const x = X(it.start);
+        ctx.fillStyle = '#23272b';
+        ctx.beginPath(); ctx.moveTo(x - 3, top - 5); ctx.lineTo(x + 3, top - 5); ctx.lineTo(x, top - 1); ctx.fill();
+      }
+    }
+
+    if (playhead != null) {
+      const x = Math.round(X(playhead));
+      ctx.fillStyle = '#2f7fa8';
+      ctx.fillRect(x - 1, 0, 2, ch);
+    }
+  }
+
+  function formatMs(ms) {
+    const s = Math.round(ms / 1000);
+    const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = s % 60;
+    return h ? `${h}:${String(m).padStart(2, '0')}:${String(sec).padStart(2, '0')}` : `${m}:${String(sec).padStart(2, '0')}`;
+  }
+
+  return { build, contentRect, Renderer, frameTimes, exportVideo, drawRibbon, formatMs, finalState };
+})();

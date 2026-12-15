@@ -1,0 +1,265 @@
+// 操作ログを再生して絵の状態を組み立てるエンジン。エディタとタイムラプスで共用する。
+//
+// イベントの種類（すべて t = 発生時刻 ms を持つ）:
+//   init         { width, height, bg, layer: {id, name} }
+//   stroke       { id, layer, brush, color, size, opacity, pts: Float32Array[x,y,pressure,dt]... }
+//   mesh         { id, layer, brush, color, opacity, tris: Float32Array[x,y]*3..., dur }  ※取り込み用
+//   layer-add    { id, layer, name, index }
+//   layer-delete { id, layer }
+//   layer-move   { id, layer, to }
+//   layer-clear  { id, layer }
+//   layer-props  { layer, props: {name?, visible?, opacity?} }   ※undo 対象外
+//   transform    { id, targets: [stroke/mesh id], m: [a,b,c,d,e,f], keepWidth }
+//                 選んだ線の座標を x' = a x + c y + e, y' = b x + d y + f で動かす。
+//                 keepWidth なら線の太さはそのまま、そうでなければ太さも面積比の平方根で拡大縮小する。
+//                 元の線の記録は書き換えず、有効な transform を順に掛けた「見た目」（op.view）を描く。
+//   undo         { target }
+//   redo         { target }
+'use strict';
+window.TL = window.TL || {};
+
+TL.uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+
+TL.Engine = class Engine {
+  constructor({ render = true } = {}) {
+    this.render = render;
+    this.width = 0; this.height = 0; this.bg = '#ffffff';
+    this.layers = new Map();
+    this.order = [];
+    this.ops = new Map();
+    this.undoStack = [];
+    this.redoStack = [];
+    this.events = [];
+    this.scratch = null;
+  }
+
+  canUndo() { return this.undoStack.length > 0; }
+  canRedo() { return this.redoStack.length > 0; }
+
+  _newLayer(id, name) {
+    const L = { id, name, visible: true, opacity: 1, items: [], canvas: null };
+    if (this.render) L.canvas = TL.makeCanvas(this.width, this.height);
+    this.layers.set(id, L);
+    return L;
+  }
+
+  apply(ev) {
+    this.events.push(ev);
+    switch (ev.type) {
+      case 'init': {
+        this.width = ev.width; this.height = ev.height; this.bg = ev.bg || '#ffffff';
+        if (this.render) this.scratch = TL.makeCanvas(this.width, this.height);
+        this._newLayer(ev.layer.id, ev.layer.name);
+        this.order.push(ev.layer.id);
+        return { layers: [ev.layer.id], structure: true };
+      }
+      case 'layer-props': {
+        const L = this.layers.get(ev.layer);
+        if (L) Object.assign(L, ev.props);
+        return { layers: [ev.layer], structure: true };
+      }
+      case 'undo': {
+        const op = this.ops.get(ev.target);
+        if (!op) return {};
+        const i = this.undoStack.lastIndexOf(ev.target);
+        if (i >= 0) this.undoStack.splice(i, 1);
+        this.redoStack.push(ev.target);
+        return this._revert(op);
+      }
+      case 'redo': {
+        const op = this.ops.get(ev.target);
+        if (!op) return {};
+        const i = this.redoStack.lastIndexOf(ev.target);
+        if (i >= 0) this.redoStack.splice(i, 1);
+        this.undoStack.push(ev.target);
+        return this._do(op, true);
+      }
+      default: {
+        // undo 可能な操作
+        const op = { ev, active: false };
+        this.ops.set(ev.id, op);
+        if (ev.type === 'layer-add') this._newLayer(ev.layer, ev.name);
+        const L = this.layers.get(ev.layer);
+        if (L && (ev.type === 'stroke' || ev.type === 'mesh' || ev.type === 'layer-clear')) L.items.push(op);
+        if (ev.type === 'layer-delete' || ev.type === 'layer-move') op.from = this.order.indexOf(ev.layer);
+        if (ev.type === 'transform') for (const tid of ev.targets) { const t = this.ops.get(tid); if (t) (t.xforms ||= []).push(op); }
+        this.undoStack.push(ev.id);
+        this.redoStack.length = 0;
+        return this._do(op, false);
+      }
+    }
+  }
+
+  _do(op, isRedo) {
+    const ev = op.ev;
+    op.active = true;
+    switch (ev.type) {
+      case 'stroke':
+      case 'mesh': {
+        const L = this.layers.get(ev.layer);
+        if (!L) return {};
+        // 自分より後ろに有効な項目がなければ追記描画、あれば全再描画
+        const idx = L.items.indexOf(op);
+        const tailActive = L.items.slice(idx + 1).some((o) => o.active);
+        if (this.render) {
+          if (tailActive) this.rerender(L);
+          else TL.brushes.drawStroke(L.canvas, this.scratch, Engine.shown(op));
+        }
+        return { layers: [L.id] };
+      }
+      case 'layer-clear': {
+        const L = this.layers.get(ev.layer);
+        if (L && this.render) this.rerender(L);
+        return { layers: [ev.layer] };
+      }
+      case 'transform': return this._retransform(ev);
+      case 'layer-add': {
+        const at = Math.max(0, Math.min(this.order.length, ev.index ?? this.order.length));
+        this.order.splice(at, 0, ev.layer);
+        return { layers: [ev.layer], structure: true };
+      }
+      case 'layer-delete': {
+        const i = this.order.indexOf(ev.layer);
+        if (i >= 0) { op.from = i; this.order.splice(i, 1); }
+        return { structure: true };
+      }
+      case 'layer-move': {
+        const i = this.order.indexOf(ev.layer);
+        if (i >= 0) {
+          op.from = i;
+          this.order.splice(i, 1);
+          this.order.splice(Math.max(0, Math.min(this.order.length, ev.to)), 0, ev.layer);
+        }
+        return { structure: true };
+      }
+    }
+    return {};
+  }
+
+  _revert(op) {
+    const ev = op.ev;
+    op.active = false;
+    switch (ev.type) {
+      case 'stroke':
+      case 'mesh':
+      case 'layer-clear': {
+        const L = this.layers.get(ev.layer);
+        if (L && this.render) this.rerender(L);
+        return { layers: [ev.layer] };
+      }
+      case 'transform': return this._retransform(ev);
+      case 'layer-add': {
+        const i = this.order.indexOf(ev.layer);
+        if (i >= 0) this.order.splice(i, 1);
+        return { structure: true };
+      }
+      case 'layer-delete': {
+        this.order.splice(Math.min(op.from, this.order.length), 0, ev.layer);
+        return { structure: true, layers: [ev.layer] };
+      }
+      case 'layer-move': {
+        const i = this.order.indexOf(ev.layer);
+        if (i >= 0) { this.order.splice(i, 1); this.order.splice(op.from, 0, ev.layer); }
+        return { structure: true };
+      }
+    }
+    return {};
+  }
+
+  // transform の有効・無効が変わったので、対象の線の見た目を作り直して再描画する
+  _retransform(ev) {
+    const layers = new Set();
+    for (const tid of ev.targets) {
+      const t = this.ops.get(tid);
+      if (!t) continue;
+      t.view = Engine.viewOf(t);
+      layers.add(t.ev.layer);
+    }
+    if (this.render) for (const id of layers) { const L = this.layers.get(id); if (L) this.rerender(L); }
+    return { layers: [...layers] };
+  }
+
+  // 有効な transform を記録順に掛けた線（なければ元の線そのもの）
+  static viewOf(op) {
+    const xs = (op.xforms || []).filter((x) => x.active);
+    if (!xs.length) return null;
+    return Engine.transformed(op.ev, xs.map((x) => x.ev));
+  }
+
+  static transformed(ev, xevs) {
+    const v = { ...ev };
+    const src = ev.tris || ev.pts, stride = ev.tris ? 2 : 4;
+    const out = new Float32Array(src);
+    let wk = 1, lk = 1;
+    for (const x of xevs) {
+      const [a, b, c, d, e, f] = x.m;
+      for (let i = 0; i < out.length; i += stride) {
+        const px = out[i], py = out[i + 1];
+        out[i] = a * px + c * py + e;
+        out[i + 1] = b * px + d * py + f;
+      }
+      const k = Math.sqrt(Math.abs(a * d - b * c));
+      lk *= k;
+      if (!x.keepWidth) wk *= k;
+    }
+    if (ev.tris) v.tris = out; else v.pts = out;
+    if (ev.size != null) v.size = ev.size * wk;
+    if (ev.taper) v.taper = ev.taper.map((l) => l * lk); // 入り・抜きは線に沿った長さなので座標と一緒に伸び縮みする
+    return v;
+  }
+
+  // 描くときに使う線（transform 済みの見た目があればそちら）
+  static shown(op) { return op.view || op.ev; }
+
+  rerender(L) {
+    const ctx = L.canvas.getContext('2d');
+    ctx.clearRect(0, 0, this.width, this.height);
+    let start = 0;
+    for (let i = L.items.length - 1; i >= 0; i--) {
+      const o = L.items[i];
+      if (o.active && o.ev.type === 'layer-clear') { start = i + 1; break; }
+    }
+    for (let i = start; i < L.items.length; i++) {
+      const o = L.items[i];
+      if (o.active && o.ev.type !== 'layer-clear') TL.brushes.drawStroke(L.canvas, this.scratch, Engine.shown(o));
+    }
+  }
+
+  // 全レイヤーを ctx に合成する（ctx の変換は呼び出し側で設定）。
+  // pending: 描画途中のストローク { layerId, canvas, opacity } / 消しゴムなら { layerId, work }
+  // overrides: レイヤー id → 代わりに表示するキャンバス（範囲選択のドラッグ中の見た目）
+  composite(ctx, { pending = null, background = true, overrides = null } = {}) {
+    if (background) {
+      ctx.fillStyle = this.bg;
+      ctx.fillRect(0, 0, this.width, this.height);
+    }
+    for (const id of this.order) {
+      const L = this.layers.get(id);
+      if (!L.visible) continue;
+      ctx.globalAlpha = L.opacity;
+      if (pending && pending.layerId === id) {
+        if (pending.work) ctx.drawImage(pending.work, 0, 0);
+        else {
+          ctx.drawImage(L.canvas, 0, 0);
+          ctx.globalAlpha = L.opacity * pending.opacity;
+          ctx.drawImage(pending.canvas, 0, 0);
+        }
+      } else {
+        ctx.drawImage(overrides?.get(id) || L.canvas, 0, 0);
+      }
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  activeStrokeCount() {
+    let n = 0;
+    for (const o of this.ops.values()) if (o.active && (o.ev.type === 'stroke' || o.ev.type === 'mesh')) n++;
+    return n;
+  }
+
+  static replay(events, opts) {
+    const e = new Engine(opts);
+    for (const ev of events) e.apply(ev);
+    return e;
+  }
+};
