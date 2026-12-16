@@ -53,7 +53,7 @@ button[aria-pressed="true"].quiet { background: var(--accent-soft); color: #1d5f
 #gallery { overflow: auto; }
 .gallery-head {
   display: flex; align-items: center; gap: 16px;
-  max-width: 1200px; margin: 0 auto; padding: 32px 32px 8px;
+  max-width: 1200px; margin: 0 auto; padding: 32px 32px 20px;
 }
 .gallery-head h1 { font-size: 22px; font-weight: 600; margin: 0; flex: 1; letter-spacing: 0.02em; }
 .gallery-actions { display: flex; gap: 8px; }
@@ -85,7 +85,18 @@ button[aria-pressed="true"].quiet { background: var(--accent-soft); color: #1d5f
 .topbar {
   display: flex; align-items: center; gap: 6px; padding: 0 12px;
   background: var(--panel); border-bottom: 1px solid var(--line);
+  position: relative;
 }
+/* 題字：手書きの文字に、水色鉛筆で線を1本。作品一覧の見出しと、編集画面の上のバーで使う */
+.app-name {
+  display: inline-block; position: relative;
+  font-family: Klee, "Klee One", YuKyokasho, var(--font); font-weight: 600; font-size: 19px; line-height: 1; letter-spacing: 0.06em;
+  white-space: nowrap; user-select: none;
+}
+.app-name svg { position: absolute; left: -0.2em; top: 1.05em; width: calc(100% + 0.3em); height: auto; fill: var(--accent); opacity: 0.8; }
+.gallery-head .app-name { font-size: 32px; }
+/* 左右のボタンの数に関係なく、いつもバーの真ん中に置く */
+.topbar .app-name { position: absolute; left: 50%; top: 50%; transform: translate(-50%, calc(-50% - 2px)); pointer-events: none; }
 .back::before { content: "‹"; margin-right: 6px; font-size: 16px; line-height: 1; }
 .doc-title {
   border: 1px solid transparent; background: none; border-radius: var(--radius-s);
@@ -285,6 +296,7 @@ legend { color: var(--muted); margin-bottom: 6px; padding: 0; }
 }
 
 /* ---------------------------------------------------------------- 狭い画面 */
+@media (max-width: 1080px) { .topbar .app-name { display: none; } } /* 狭いときは、ボタンと重なるので出さない */
 @media (max-width: 900px) {
   .workspace { grid-template-columns: 64px 1fr auto; }
   .tool-label, .rail .hint, .custom-color > span:not(.current-color) { display: none; }

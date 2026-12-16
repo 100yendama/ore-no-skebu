@@ -472,6 +472,7 @@
 
     async close() {
       this.scratch.close();
+      timelapse.close(); // 閉じておかないと、次に開いた作品の上に前の作品のタイムラプスが残る
       if (!this.doc) return gallery.show();
       await this.writer.flush();
       await this.saveMeta(true);
@@ -860,6 +861,7 @@
       const { w } = this.outputSize();
       const secs = Math.max(3, Math.min(600, +$('#tl-seconds').value || 30));
       const prog = $('#tl-progress');
+      const name = editor.doc.name; // 書き出しの途中で作品を閉じることもあるので、先に控える
       $('#tl-export').hidden = true; $('#tl-exporting').hidden = false;
       this.abort = new AbortController();
       try {
@@ -867,7 +869,7 @@
           rect: this.rect, width: w, seconds: secs, fps: 30, hold: 2.5, signal: this.abort.signal,
           onProgress: (p) => { prog.value = p; $('#tl-progress-label').textContent = `${Math.round(p * 100)}%`; },
         });
-        TL.fileio.download(res.blob, `${TL.fileio.safeName(editor.doc.name)}_timelapse.${res.ext}`);
+        TL.fileio.download(res.blob, `${TL.fileio.safeName(name)}_timelapse.${res.ext}`);
         notify(res.ext === 'mp4' ? 'MP4を書き出しました。' : 'このブラウザはMP4に対応していないため、WebMで書き出しました。', 5000);
       } catch (e) {
         if (e.name !== 'AbortError') { console.error(e); notify(`書き出せませんでした：${e.message}`, 8000); }

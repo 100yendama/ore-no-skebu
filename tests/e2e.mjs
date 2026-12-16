@@ -182,5 +182,35 @@ await step('プロジェクトファイルの書き出しと読み込み', async
   await page.screenshot({ path: OUT + '07-imported.png' });
 });
 
+await step('タイムラプスを開いたまま一覧に戻り、別の作品を開いても前の画面が残らない', async () => {
+  const back = async () => { await page.click('#btn-back'); await page.waitForSelector('#gallery:not([hidden])'); await page.waitForTimeout(200); };
+  const opened = async (what) => {
+    await page.waitForSelector('#editor:not([hidden])'); await page.waitForTimeout(400);
+    if (!(await page.isHidden('#timelapse'))) throw new Error(`${what}：タイムラプス画面が残っている`);
+  };
+  // 再生中に戻る → 既存の作品を開く
+  await page.click('#btn-timelapse'); await page.click('#tl-play'); await page.waitForTimeout(100);
+  await back();
+  if (await page.evaluate(() => TL.app.timelapse.playing)) throw new Error('一覧に戻っても再生が続いている');
+  await page.click('.card-open'); await opened('既存の作品');
+  // 戻って消す → 新しい作品を作る
+  await page.click('#btn-timelapse'); await back();
+  page.once('dialog', (d) => d.accept());
+  const n = await page.locator('.card').count();
+  await page.locator('.card-actions .danger').first().click();
+  await page.waitForFunction((n) => document.querySelectorAll('.card').length === n - 1, n);
+  await page.click('#btn-new'); await page.click('button[value=create]'); await opened('新しい作品');
+  // 書き出し中に戻る → 中止され、次の作品で普通に使える
+  await back(); await page.click('.card-open >> nth=-1'); await opened('既存の作品');
+  await page.click('#btn-timelapse'); await page.click('#tl-export'); await page.waitForTimeout(150);
+  await back(); await page.waitForTimeout(800);
+  const t = await page.locator('#toast').textContent();
+  if (!t.includes('中止')) throw new Error(`書き出しが中止されていない: ${t}`);
+  await page.click('.card-open'); await opened('書き出し中に戻ったあと');
+  await page.click('#btn-timelapse');
+  if (!(await page.isVisible('#tl-export'))) throw new Error('書き出しボタンが戻っていない');
+  await page.click('#tl-close');
+});
+
 console.log(errors.length ? '\nconsole errors:\n' + errors.join('\n') : '\nno console errors');
 await browser.close();
