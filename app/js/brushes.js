@@ -38,8 +38,9 @@ TL.brushes = (() => {
     };
   }
 
-  function makeGrain(kind) {
-    const S = 256;
+  // m：細かさ。2 なら同じ模様を縦横 2 倍の画素数で作る（PNG を大きく書き出すとき用）
+  function makeGrain(kind, m = 1) {
+    const S = 256 * m;
     const spec = kind === 'fine'
       ? { seed: 7, octaves: [[128, 0.55], [64, 0.3], [32, 0.15]], lo: 0.18, hi: 0.78, floor: 0.12, gamma: 0.8, stretch: 1 }
       : { seed: 11, octaves: [[128, 0.35], [64, 0.35], [24, 0.3]], lo: 0.22, hi: 0.7, floor: 0.06, gamma: 0.9, stretch: 2 };
@@ -51,11 +52,11 @@ TL.brushes = (() => {
       const g = new Float32Array(px * py);
       for (let i = 0; i < g.length; i++) g[i] = rnd();
       for (let y = 0; y < S; y++) {
-        const fy = (y * py) / S, iy = Math.floor(fy), ty = fy - iy, sy = ty * ty * (3 - 2 * ty);
-        const y0 = iy % py, y1 = (iy + 1) % py;
+        const fy = (((y + 0.5) / m - 0.5) * py) / 256, iy = Math.floor(fy), ty = fy - iy, sy = ty * ty * (3 - 2 * ty);
+        const y0 = (iy + py) % py, y1 = (iy + 1) % py;
         for (let x = 0; x < S; x++) {
-          const fx = (x * px) / S, ix = Math.floor(fx), tx = fx - ix, sx = tx * tx * (3 - 2 * tx);
-          const x0 = ix % px, x1 = (ix + 1) % px;
+          const fx = (((x + 0.5) / m - 0.5) * px) / 256, ix = Math.floor(fx), tx = fx - ix, sx = tx * tx * (3 - 2 * tx);
+          const x0 = (ix + px) % px, x1 = (ix + 1) % px;
           const a = g[y0 * px + x0] * (1 - sx) + g[y0 * px + x1] * sx;
           const b = g[y1 * px + x0] * (1 - sx) + g[y1 * px + x1] * sx;
           field[y * S + x] += (a * (1 - sy) + b * sy) * wgt;
@@ -77,10 +78,19 @@ TL.brushes = (() => {
   }
 
   const grains = {};
-  function grainPattern(ctx, kind) {
-    if (!grains[kind]) grains[kind] = makeGrain(kind);
-    return ctx.createPattern(grains[kind], 'repeat');
+  function grainPattern(ctx, kind, v = null) {
+    const m = v ? Math.min(4, Math.max(1, Math.ceil(Math.max(v.kx, v.ky)))) : 1, key = `${kind}${m}`;
+    if (!grains[key]) grains[key] = makeGrain(kind, m);
+    const p = ctx.createPattern(grains[key], 'repeat');
+    if (v) p.setTransform(new DOMMatrix([v.kx / m, 0, 0, v.ky / m, -v.ox, -v.oy]));
+    return p;
   }
+
+  // ---- 大きさを変えて描く ----
+  // 描画の関数に v = { kx, ky, ox, oy } を渡すと、絵の座標 (x, y) を画素 (x·kx - ox, y·ky - oy) に置いて描く。
+  // 画像を引き伸ばすのではなく線の形から描くので、大きくしてもぼやけない
+  const place = (ctx, v) => { if (v) ctx.setTransform(v.kx, 0, 0, v.ky, -v.ox, -v.oy); };
+  const boxIn = (b, v, w, h) => clampBox(v ? [b[0] * v.kx - v.ox, b[1] * v.ky - v.oy, b[2] * v.kx - v.ox, b[3] * v.ky - v.oy] : b, w, h);
 
   function radius(brush, size, p) {
     const k = brush.minW + (brush.maxW - brush.minW) * Math.pow(Math.min(1, Math.max(0, p)), brush.gamma);
@@ -216,6 +226,71 @@ TL.brushes = (() => {
     return makePath(stroke, upto);
   }
 
+  // 大きく描くとき用の線の形。ふだんは円を並べて描くので、拡大すると縁に細かい波が出る。
+  // 隣り合う円を接線でつないで、円が通ったあとをなめらかな形にする
+  // 速く引いて点の間隔が空いた所は、折れ線の角が見えないよう曲線で埋める。大きく曲がる点は、わざと描いた角なのでそのまま残す
+  function densePoints(pts) {
+    const n = pts.length / 4;
+    if (n < 3) return pts;
+    const X = (i) => pts[i * 4], Y = (i) => pts[i * 4 + 1], len = new Float64Array(n), ux = new Float64Array(n), uy = new Float64Array(n);
+    for (let i = 1; i < n; i++) { // i-1 → i の長さと向き
+      const dx = X(i) - X(i - 1), dy = Y(i) - Y(i - 1), l = Math.hypot(dx, dy);
+      len[i] = l; if (l) { ux[i] = dx / l; uy[i] = dy / l; }
+    }
+    // 点 i での進む向き。なめらかに曲がっている所だけ前後の平均にし、角では null
+    const tan = (i) => {
+      if (i < 1 || i > n - 2 || !len[i] || !len[i + 1] || ux[i] * ux[i + 1] + uy[i] * uy[i + 1] < 0.77) return null; // 約 40° より急なら角
+      const x = ux[i] * len[i + 1] + ux[i + 1] * len[i], y = uy[i] * len[i + 1] + uy[i + 1] * len[i], l = Math.hypot(x, y);
+      return [x / l, y / l];
+    };
+    const out = [pts[0], pts[1], pts[2], pts[3]];
+    for (let i = 1; i < n; i++) {
+      const k = Math.min(24, Math.ceil(len[i] / 1.5)), a = k > 1 && tan(i - 1), b = k > 1 && tan(i);
+      if (a || b) {
+        const L = len[i], [ax, ay] = a || [ux[i], uy[i]], [bx, by] = b || [ux[i], uy[i]];
+        for (let j = 1; j < k; j++) { // 3次エルミート曲線
+          const t = j / k, t2 = t * t, t3 = t2 * t, h0 = 2 * t3 - 3 * t2 + 1, h1 = t3 - 2 * t2 + t, h2 = 1 - h0, h3 = t3 - t2;
+          out.push(h0 * X(i - 1) + h1 * L * ax + h2 * X(i) + h3 * L * bx, h0 * Y(i - 1) + h1 * L * ay + h2 * Y(i) + h3 * L * by,
+            pts[i * 4 - 2] + (pts[i * 4 + 2] - pts[i * 4 - 2]) * t, 0);
+        }
+      }
+      out.push(X(i), Y(i), pts[i * 4 + 2], pts[i * 4 + 3]);
+    }
+    return out;
+  }
+
+  const smoothCache = new WeakMap();
+  function smoothPath(stroke) {
+    const brush = BRUSHES[stroke.brush] || BRUSHES.pen;
+    if (stroke.poly || stroke.tris || brush.soft) return strokePath(stroke);
+    let c = smoothCache.get(stroke);
+    if (c !== undefined) return c;
+    const pts = densePoints(stroke.pts), n = pts.length / 4;
+    if (n < 1) return null;
+    const path = new Path2D(), st = new Stamper();
+    const cum = cumDist(pts, n), total = cum[n - 1];
+    let lx, ly, lr;
+    for (let i = 0; i < n; i++) {
+      const x = pts[i * 4], y = pts[i * 4 + 1];
+      const r = tailRadius(baseRadius(brush, stroke, pts[i * 4 + 2], cum[i]), stroke, total - cum[i]);
+      st.circle(path, x, y, r);
+      if (i) {
+        const d = Math.hypot(x - lx, y - ly);
+        if (d > Math.abs(lr - r)) {
+          const a = Math.atan2(y - ly, x - lx), f = Math.acos((lr - r) / d);
+          const ux = Math.cos(a + f), uy = Math.sin(a + f), vx = Math.cos(a - f), vy = Math.sin(a - f);
+          // 円と同じ回り方にそろえる（重なった所が抜けないように）
+          path.moveTo(lx + ux * lr, ly + uy * lr); path.lineTo(lx + vx * lr, ly + vy * lr);
+          path.lineTo(x + vx * r, y + vy * r); path.lineTo(x + ux * r, y + uy * r); path.closePath();
+        }
+      }
+      lx = x; ly = y; lr = r;
+    }
+    c = { path, bbox: st.bbox };
+    smoothCache.set(stroke, c);
+    return c;
+  }
+
   // 塗りつぶしの形。path = 塗る範囲、back = 線の下へ少し広げた範囲
   function fillPath(ev) {
     const p = ev.poly, path = new Path2D(), back = new Path2D();
@@ -233,8 +308,8 @@ TL.brushes = (() => {
   }
 
   // 塗りつぶしを描く。upto（0〜1）を渡すと、押した場所から広がっていく途中の形になる
-  function drawFill(target, scratch, ev, upto = 1) {
-    const sp = strokePath(ev), box = sp && clampBox(sp.bbox, target.width, target.height);
+  function drawFill(target, scratch, ev, upto = 1, v = null) {
+    const sp = strokePath(ev), box = sp && boxIn(sp.bbox, v, target.width, target.height);
     if (!box) return null;
     const s = scratch.getContext('2d'), ctx = target.getContext('2d'), [x, y, w, h] = box;
     ctx.save();
@@ -246,6 +321,7 @@ TL.brushes = (() => {
     // 1. 線の下へ広げた部分を、いまある線の下に敷く（半透明のときは表側と二重にならないよう抜いておく）
     s.save();
     s.clearRect(x, y, w, h);
+    place(s, v);
     s.fillStyle = ev.color;
     s.fill(sp.back, 'evenodd');
     if (ev.opacity < 1) { s.globalCompositeOperation = 'destination-out'; s.fill(sp.path, 'evenodd'); }
@@ -254,6 +330,7 @@ TL.brushes = (() => {
     ctx.drawImage(scratch, x, y, w, h, x, y, w, h);
     // 2. 塗る範囲そのもの（すでに色があれば塗り替える）
     ctx.globalCompositeOperation = 'source-over';
+    place(ctx, v);
     ctx.fillStyle = ev.color;
     ctx.fill(sp.path, 'evenodd');
     ctx.restore();
@@ -280,22 +357,24 @@ TL.brushes = (() => {
     return brush.soft ? { dabs: path, bbox: st.bbox } : { path, bbox: st.bbox };
   }
 
-  function buildStroke(scratch, stroke, upto) {
+  function buildStroke(scratch, stroke, upto, v = null) {
     const brush = BRUSHES[stroke.brush] || BRUSHES.pen;
-    const sp = strokePath(stroke, upto);
+    const sp = v ? smoothPath(stroke) : strokePath(stroke, upto);
     if (!sp) return null;
     const { path, bbox } = sp;
-    const box = clampBox(bbox, scratch.width, scratch.height);
+    const box = boxIn(bbox, v, scratch.width, scratch.height);
     if (!box) return null;
     const ctx = scratch.getContext('2d');
     ctx.save();
     ctx.clearRect(box[0], box[1], box[2], box[3]);
+    place(ctx, v);
     if (sp.dabs) { stampDabs(ctx, sp.dabs, stroke.color, stroke.opacity); ctx.restore(); return box; }
     ctx.fillStyle = brush.erase ? '#000' : stroke.color;
     ctx.fill(path);
     if (brush.grain) {
+      if (v) ctx.setTransform(1, 0, 0, 1, 0, 0);
       ctx.globalCompositeOperation = 'destination-in';
-      ctx.fillStyle = grainPattern(ctx, brush.grain);
+      ctx.fillStyle = grainPattern(ctx, brush.grain, v);
       ctx.fillRect(box[0], box[1], box[2], box[3]);
     }
     ctx.restore();
@@ -313,9 +392,9 @@ TL.brushes = (() => {
     ctx.restore();
   }
 
-  function drawStroke(target, scratch, stroke, upto) {
-    if (stroke.poly) return drawFill(target, scratch, stroke, upto);
-    const box = buildStroke(scratch, stroke, upto);
+  function drawStroke(target, scratch, stroke, upto, v = null) {
+    if (stroke.poly) return drawFill(target, scratch, stroke, upto, v);
+    const box = buildStroke(scratch, stroke, upto, v);
     if (box) composite(target, scratch, stroke, box);
     return box;
   }

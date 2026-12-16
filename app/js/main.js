@@ -28,6 +28,8 @@
     '#2e7d5b', '#3f8fc4', '#2f4fa8', '#7b57b5', '#c86b9c',
   ];
 
+  const RECENT_MAX = 24; // 最近使った色を残す数（8色 × 3行）
+
   const ICONS = {
     pencil: '<path d="M5 19l2.2-6.6L16.8 2.8a1.6 1.6 0 0 1 2.3 0l2.1 2.1a1.6 1.6 0 0 1 0 2.3L11.6 16.8z"/><path d="M7.2 12.4l4.4 4.4"/><path d="M5 19l1.6-.5"/>',
     pen: '<path d="M12 21v-4"/><path d="M8 13l4-11 4 11-4 4z"/><circle cx="12" cy="10.5" r="1.2"/>',
@@ -139,8 +141,22 @@
   }
 
   // ---------------------------------------------------------------- 新規作成
+  // 編集画面の真ん中（描くところ）の大きさ。一覧を出している間は編集画面が隠れているので、測る間だけ見えない状態で出す
+  function stageSize() {
+    const ed = $('#editor'), hidden = ed.hidden;
+    ed.style.visibility = 'hidden'; ed.hidden = false;
+    const s = $('#stage'), m = TL.CanvasView.MARGIN * 2, r = [Math.max(100, s.clientWidth - m), Math.max(100, s.clientHeight - m)];
+    ed.hidden = hidden; ed.style.visibility = '';
+    return r;
+  }
+  // 描くところにちょうど収まる縦横比で、細かく描けるよう 2 倍の大きさ（長い辺は 2560 まで）にする
+  function stagePaper() {
+    const [w, h] = stageSize(), k = Math.min(2, 2560 / Math.max(w, h));
+    return [w, h].map((v) => Math.round(v * k / 2) * 2);
+  }
   const PRESETS = [
-    { label: '画面に合わせる', w: () => Math.round(window.innerWidth * 1.25 / 2) * 2, h: () => Math.round((window.innerHeight - 120) * 1.25 / 2) * 2 },
+    { label: '画面に合わせる', show: true, w: () => Math.round(window.innerWidth * 1.25 / 2) * 2, h: () => Math.round((window.innerHeight - 120) * 1.25 / 2) * 2 },
+    { label: '描くところの形に合わせる', show: true, w: () => stagePaper()[0], h: () => stagePaper()[1] },
     { label: '横長 1920 × 1080', w: () => 1920, h: () => 1080 },
     { label: '正方形 2048 × 2048', w: () => 2048, h: () => 2048 },
     { label: '縦長 1440 × 1920', w: () => 1440, h: () => 1920 },
@@ -155,7 +171,7 @@
     const dlg = $('#dlg-new');
     const sizes = $('#new-sizes'), papers = $('#new-papers');
     sizes.replaceChildren(...PRESETS.map((p, i) => el('label', { class: 'choice' }, [
-      el('input', { type: 'radio', name: 'size', value: i, checked: i === 0 }), el('span', { text: p.label }),
+      el('input', { type: 'radio', name: 'size', value: i, checked: i === 0 }), el('span', { text: p.show ? `${p.label} ${p.w()} × ${p.h()}` : p.label }),
     ])));
     papers.replaceChildren(...PAPERS.map((p, i) => el('label', { class: 'choice' }, [
       el('input', { type: 'radio', name: 'paper', value: i, checked: i === 0 }),
@@ -183,6 +199,7 @@
     stabUI: 50, // 手ぶれ補正のスライダー値 0–100。ペンと消しゴムに共通
     texture: 'pencil',
     // 太さ・濃さはペンの質感をまたいで共通。消しゴムだけ別に覚える
+    recent: [],  // 最近使った色 [{ c, t: 最後に使った時刻 }]。並びは追加した順（新しいものが先頭）
     prefs: { draw: { size: 4, opacity: 0.9 }, eraser: { size: 28 } },
     active: null,
     layersOpen: true,
@@ -200,6 +217,7 @@
       const tx = localStorage.getItem('tl.texture');
       if (TEXTURES.some((t) => t.id === tx)) this.texture = tx;
       this.tool.color = localStorage.getItem('tl.color') || this.tool.color;
+      try { this.recent = JSON.parse(localStorage.getItem('tl.recentColors') || '[]').filter((r) => /^#[0-9a-f]{6}$/.test(r?.c)).slice(0, RECENT_MAX); } catch (_) { /* 空のまま */ }
       try { Object.assign(this.taperUI, JSON.parse(localStorage.getItem('tl.taper') || '{}')); } catch (_) { /* 既定値のまま */ }
       this.tool.taper = [taperPx(this.taperUI.in), taperPx(this.taperUI.out)];
       const stab = localStorage.getItem('tl.stabilizer');
@@ -210,7 +228,7 @@
         smoothing: () => stabSigma(this.stabUI),
         activeLayer: () => this.engine?.layers.get(this.active),
         commit: (ev) => this.commit(ev),
-        pickColor: (hex) => { this.setColor(hex); notify(`色を ${hex} にしました。`); },
+        pickColor: (hex) => this.pickColor(hex),
         notify,
         placeSelectionBar: (sb) => this.placeSelectionBar(sb),
         onZoom: (s) => { $('#zoom-label').textContent = `${Math.round(s * 100)}%`; this.drawStrokePreview(); },
@@ -221,6 +239,7 @@
         tool: () => this.tool,
         scale: () => this.view.view.s,
         bg: () => this.engine?.bg || '#fff',
+        pickColor: (hex) => this.pickColor(hex),
         pressure: (e) => this.view._pressure(e),
         smoothing: () => stabSigma(this.stabUI),
         // 選択・移動の道具のときに開いたら、ペンに持ち替えて試せるようにする
@@ -240,6 +259,14 @@
         $('#png-thumb-clear').dataset.bg = b.dataset.bg;
         document.querySelectorAll('.png-bg').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
       }));
+      document.querySelectorAll('#png-scales button').forEach((b) => b.addEventListener('click', () => this.setPngSize(this.engine.width * +b.dataset.k)));
+      const pw = $('#png-w'), ph = $('#png-h');
+      pw.addEventListener('input', () => this.setPngSize(+pw.value, 'w'));
+      ph.addEventListener('input', () => this.setPngSize((+ph.value * this.engine.width) / this.engine.height, 'h'));
+      for (const n of [pw, ph]) {
+        n.addEventListener('change', () => this.setPngSize(this.pngSize[0]));
+        n.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); n.blur(); } }); // 大きさを決めただけで保存しない
+      }
       $('#dlg-png').addEventListener('close', () => {
         const v = $('#dlg-png').returnValue;
         if (v === 'bg' || v === 'clear') this.exportPng(v === 'clear');
@@ -276,12 +303,11 @@
         onclick: () => this.setTexture(t.id),
       })));
 
-      const sw = $('#swatches');
-      sw.replaceChildren(...PALETTE.map((c) => el('button', {
-        class: 'swatch', style: `--c:${c}`, title: c, 'aria-label': `色 ${c}`, 'data-color': c, onclick: () => this.setColor(c),
-      })));
+      $('#swatches').replaceChildren(...PALETTE.map((c) => this.swatch(c)));
+      this.renderRecent();
       const custom = $('#color-custom');
       custom.addEventListener('input', () => this.setColor(custom.value));
+      custom.addEventListener('change', () => this.noteColor(custom.value)); // 選んでいる途中の色は残さず、決めた色だけ残す
 
       const size = $('#size'), opacity = $('#opacity');
       size.addEventListener('input', () => { this.tool.size = sizeFromSlider(+size.value); this.savePrefs(); this.syncRail(); });
@@ -375,6 +401,37 @@
       this.syncRail();
     },
 
+    pickColor(hex) {
+      this.setColor(hex);
+      this.noteColor(hex);
+      notify(`色を ${hex} にしました。`);
+    },
+
+    swatch(c) {
+      return el('button', { class: 'swatch', style: `--c:${c}`, title: c, 'aria-label': `色 ${c}`, 'data-color': c, onclick: () => { this.setColor(c); this.noteColor(c); } });
+    },
+
+    // 「最近使った色」に残す（いつもの色にあるものは除く）。
+    // すでにある色は場所を動かさない（押すたびに並びが変わると選びにくい）。いっぱいになったら、いちばん長く使っていない色を外す
+    noteColor(c) {
+      c = c.toLowerCase();
+      if (PALETTE.includes(c)) return;
+      const r = this.recent.find((x) => x.c === c);
+      if (r) r.t = Date.now();
+      else {
+        if (this.recent.length >= RECENT_MAX) this.recent.splice(this.recent.indexOf(this.recent.reduce((a, b) => (b.t < a.t ? b : a))), 1);
+        this.recent.unshift({ c, t: Date.now() });
+        this.renderRecent();
+      }
+      localStorage.setItem('tl.recentColors', JSON.stringify(this.recent));
+    },
+
+    renderRecent() {
+      $('#recent-block').hidden = !this.recent.length;
+      $('#recent-colors').replaceChildren(...this.recent.map((r) => this.swatch(r.c)));
+      this.syncRail();
+    },
+
     savePrefs() {
       if (this.tool.id === 'eraser') this.prefs.eraser.size = this.tool.size;
       else if (this.tool.id === 'pen' || this.tool.id === 'fill') this.prefs.draw = { size: this.tool.size, opacity: this.tool.opacity };
@@ -402,8 +459,8 @@
         input.value = v;
         input.disabled = !isBrush || erase;
         const label = $(`#taper-${key}-value`);
-        label.textContent = erase ? '消しゴムには効きません' : taperLabel(px);
-        label.title = px > 0 ? `絵の上で約${Math.round(px)}px（太さと同じ単位）` : '';
+        label.textContent = erase ? '—' : taperLabel(px);
+        label.title = erase ? '消しゴムには効きません' : px > 0 ? `絵の上で約${Math.round(px)}px（太さと同じ単位）` : '';
       }
       $('#stabilizer').value = this.stabUI;
       $('#stabilizer').disabled = !isBrush;
@@ -485,6 +542,7 @@
       if (!this.engine) return;
       const res = this.engine.apply(ev);
       this.writer.append(ev);
+      if (TL.isMark(ev) && ev.color) this.noteColor(ev.color);
       if (this.writer.error) notify('保存に失敗しています。ブラウザのストレージ容量を確認してください。', 8000);
       this.fixActive();
       this.refresh(!!res.structure, res.layers);
@@ -698,17 +756,45 @@
         ctx.clearRect(0, 0, c.width, c.height);
         ctx.save(); ctx.scale(k, k); e.composite(ctx, { background }); ctx.restore();
       }
+      this.setPngSize(e.width);
+      document.querySelectorAll('#png-scales button').forEach((b) => {
+        b.disabled = +b.dataset.k > this.pngMaxScale();
+        b.title = b.disabled ? '大きすぎて保存できません' : `${e.width * b.dataset.k} × ${e.height * b.dataset.k}`;
+      });
       const dlg = $('#dlg-png');
       dlg.returnValue = '';
       dlg.showModal();
     },
 
-    exportPng(transparent = false) {
-      const e = this.engine;
-      const c = TL.makeCanvas(e.width, e.height);
-      e.composite(c.getContext('2d'), { background: !transparent });
-      const name = TL.fileio.safeName(this.doc.name) + (transparent ? '（背景透明）' : '');
-      c.toBlob((b) => TL.fileio.download(b, `${name}.png`), 'image/png');
+    // ブラウザで扱える大きさ（1辺 16000px、合わせて 1億画素）に収まる、いちばん大きい倍率
+    pngMaxScale() {
+      const { width: w, height: h } = this.engine;
+      return Math.min(16000 / Math.max(w, h), Math.sqrt(1e8 / (w * h)));
+    },
+
+    // 横の画素数から大きさを決める（縦は縦横比から）。editing は入力中の欄で、打っている途中の数字を書き換えない
+    setPngSize(w, editing = null) {
+      const e = this.engine, k = Math.min(this.pngMaxScale(), Math.max(16 / Math.min(e.width, e.height), (w || 0) / e.width));
+      this.pngSize = [Math.round(e.width * k), Math.round(e.height * k)];
+      if (editing !== 'w') $('#png-w').value = this.pngSize[0];
+      if (editing !== 'h') $('#png-h').value = this.pngSize[1];
+      document.querySelectorAll('#png-scales button').forEach((b) => b.setAttribute('aria-pressed', String(this.pngSize[0] === e.width * b.dataset.k)));
+    },
+
+    async exportPng(transparent = false) {
+      const name = TL.fileio.safeName(this.doc.name) + (transparent ? '（背景透明）' : ''), [w, h] = this.pngSize;
+      const big = w > this.engine.width;
+      if (big) notify('PNGを作っています…', 600000);
+      try {
+        const c = await this.engine.renderAt(w, h, { background: !transparent, onProgress: (p) => notify(`PNGを作っています… ${Math.round(p * 100)}%`, 600000) });
+        const b = await new Promise((res) => c.toBlob(res, 'image/png'));
+        if (!b) throw new Error('画像が大きすぎます。小さめの大きさで試してください。');
+        TL.fileio.download(b, `${name}.png`);
+        if (big) notify(`${w} × ${h} のPNGを保存しました。`);
+      } catch (err) {
+        console.error(err);
+        notify(`PNGを保存できませんでした：${err.message}`, 8000);
+      }
     },
 
     onKey(e) {
@@ -745,7 +831,7 @@
   // 手ぶれ補正：スライダー 0–100 → 前後ならしの幅（画面 px）。50 で約12、75 で約29、100 で 55
   const stabSigma = (v) => 55 * (v / 100) ** 2.2;
   const stabLabel = (v) => (v < 25 ? '弱め' : v < 60 ? 'ふつう' : v < 85 ? '強め' : '最大');
-  const taperLabel = (px) => (px <= 0 ? 'なし' : px < 30 ? '短め' : px < 90 ? 'ふつう' : px < 170 ? '長め' : 'とても長い');
+  const taperLabel = (px) => (px <= 0 ? 'なし' : px < 30 ? '短め' : px < 90 ? 'ふつう' : px < 170 ? '長め' : '最長');
   const sizeFromSlider = (v) => Math.round(0.5 * Math.pow(240, v / 100) * 10) / 10;
   const sliderFromSize = (s) => Math.round((Math.log(s / 0.5) / Math.log(240)) * 100);
 

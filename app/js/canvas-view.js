@@ -55,9 +55,11 @@ TL.CanvasView = class CanvasView {
     this.redraw();
   }
 
+  static MARGIN = 32; // 全体を表示したときの、紙のまわりの余白（画面 px）
+
   fit() {
     if (!this.engine || !this.cw) return;
-    const m = 32;
+    const m = TL.CanvasView.MARGIN;
     const s = Math.min((this.cw - m * 2) / this.engine.width, (this.ch - m * 2) / this.engine.height);
     this.view.s = s;
     this.view.x = (this.cw - this.engine.width * s) / 2;
@@ -290,6 +292,7 @@ TL.CanvasView = class CanvasView {
   }
 
   _pick(x, y) {
+    if (x < 0 || y < 0 || x >= this.engine.width || y >= this.engine.height) return; // 紙の外には色がない
     const c = TL.makeCanvas(1, 1), ctx = c.getContext('2d');
     ctx.translate(-Math.floor(x), -Math.floor(y));
     this.engine.composite(ctx);

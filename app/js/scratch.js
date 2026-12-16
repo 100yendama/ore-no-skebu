@@ -6,7 +6,7 @@ window.TL = window.TL || {};
 
 TL.Scratch = class Scratch {
   constructor(host) {
-    this.host = host; // { tool(), scale(), bg(), pressure(e), smoothing(), beforeOpen() }
+    this.host = host; // { tool(), scale(), bg(), pressure(e), smoothing(), pickColor(hex), beforeOpen() }
     this.el = document.getElementById('scratch');
     this.canvas = document.getElementById('scratch-canvas');
     this.strokes = [];
@@ -131,6 +131,7 @@ TL.Scratch = class Scratch {
       if (this.cur?.byKey) return;
       if (e.button !== 0) return;
       e.preventDefault();
+      if (e.altKey) { this._pick(e); return; }
       c.setPointerCapture(e.pointerId);
       this._start(e, false);
     });
@@ -177,10 +178,19 @@ TL.Scratch = class Scratch {
     document.addEventListener('pointerdown', (e) => {
       if (!this.isOpen) return;
       if (this.el.contains(e.target) || e.target.closest?.('.rail')) return;
+      if (e.altKey && e.target.closest?.('#stage')) return; // 絵から色を拾うときは開いたままにして、すぐ試せるようにする
       this.close();
       // 閉じるためにキャンバスを押したときは、そこに点を描かない
       if (e.target.closest?.('#stage')) { e.stopPropagation(); e.preventDefault(); }
     }, true);
+  }
+
+  // Option を押しながらクリックした所の色を拾う（キャンバスと同じ）
+  _pick(e) {
+    this.render();
+    const [x, y] = this._pos(e), c = this.canvas;
+    const d = c.getContext('2d').getImageData(Math.min(c.width - 1, Math.max(0, Math.floor(x))), Math.min(c.height - 1, Math.max(0, Math.floor(y))), 1, 1).data;
+    this.host.pickColor('#' + [d[0], d[1], d[2]].map((v) => v.toString(16).padStart(2, '0')).join(''));
   }
 
   _start(e, byKey) {

@@ -236,15 +236,56 @@ TL.Engine = class Engine {
   rerender(L) {
     const ctx = L.canvas.getContext('2d');
     ctx.clearRect(0, 0, this.width, this.height);
+    for (const o of Engine.liveItems(L)) TL.brushes.drawStroke(L.canvas, this.scratch, Engine.shown(o));
+  }
+
+  // レイヤーにいま見えている線（取り消し・削除・レイヤーの消去で消えたものを除く）。下から順
+  static liveItems(L) {
     let start = 0;
-    for (let i = L.items.length - 1; i >= 0; i--) {
-      const o = L.items[i];
-      if (o.active && o.ev.type === 'layer-clear') { start = i + 1; break; }
+    for (let i = L.items.length - 1; i >= 0; i--) if (L.items[i].active && L.items[i].ev.type === 'layer-clear') { start = i + 1; break; }
+    return L.items.slice(start).filter((o) => o.active && o.ev.type !== 'layer-clear');
+  }
+
+  // いまの絵を w × h の画像にする。元より大きいときは、線の記録からその大きさで描き直すのでぼやけない。
+  // 大きな画像でもメモリーを使いすぎないよう、小さな四角に分けて描く。onProgress(0〜1)
+  async renderAt(w, h, { background = true, onProgress } = {}) {
+    const out = TL.makeCanvas(w, h), ctx = out.getContext('2d');
+    if (w <= this.width && h <= this.height) {
+      ctx.imageSmoothingQuality = 'high';
+      if (w === this.width && h === this.height) this.composite(ctx, { background });
+      else { // いったん元の大きさで重ねてから縮める
+        const c = TL.makeCanvas(this.width, this.height);
+        this.composite(c.getContext('2d'), { background });
+        ctx.drawImage(c, 0, 0, w, h);
+      }
+      return out;
     }
-    for (let i = start; i < L.items.length; i++) {
-      const o = L.items[i];
-      if (o.active && o.ev.type !== 'layer-clear') TL.brushes.drawStroke(L.canvas, this.scratch, Engine.shown(o));
+    // 途中で描き足されても混ざらないよう、始めた時点の線を控える
+    const layers = this.order.map((id) => this.layers.get(id)).filter((L) => L.visible && L.opacity > 0)
+      .map((L) => ({ opacity: L.opacity, strokes: Engine.liveItems(L).map(Engine.shown) }));
+    if (background) { ctx.fillStyle = this.bg; ctx.fillRect(0, 0, w, h); }
+    const T = 1024, kx = w / this.width, ky = h / this.height;
+    const tile = TL.makeCanvas(T, T), scratch = TL.makeCanvas(T, T, true), tc = tile.getContext('2d');
+    const total = Math.ceil(w / T) * Math.ceil(h / T);
+    let done = 0, rest = performance.now();
+    for (let oy = 0; oy < h; oy += T) for (let ox = 0; ox < w; ox += T) {
+      for (const L of layers) {
+        tc.clearRect(0, 0, T, T);
+        for (const s of L.strokes) {
+          TL.brushes.drawStroke(tile, scratch, s, undefined, { kx, ky, ox, oy });
+          if (performance.now() - rest > 60) { // 画面が固まらないよう、ときどき手を止める
+            onProgress?.(done / total);
+            await new Promise((r) => setTimeout(r));
+            rest = performance.now();
+          }
+        }
+        ctx.globalAlpha = L.opacity;
+        ctx.drawImage(tile, ox, oy);
+      }
+      done++;
     }
+    onProgress?.(1);
+    return out;
   }
 
   // 全レイヤーを ctx に合成する（ctx の変換は呼び出し側で設定）。

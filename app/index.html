@@ -46,10 +46,9 @@
       <aside class="rail" aria-label="道具">
         <div id="tools" class="tools"></div>
         <div class="rail-block">
-          <button id="btn-scratch" class="stroke-preview" type="button" title="いまの設定で引いた線の見本&#10;押すと試し書きできます" aria-label="試し書きを開く" aria-expanded="false"><canvas id="stroke-preview"></canvas><span class="stroke-preview-hint">試し書き</span></button>
-          <div class="texture" role="group" aria-labelledby="texture-head">
-            <span class="slider-head"><span id="texture-head">質感</span></span>
-            <div id="textures" class="texture-btns"></div>
+          <div class="pen-look">
+            <button id="btn-scratch" class="stroke-preview" type="button" title="いまの設定で引いた線の見本&#10;押すと試し書きできます" aria-label="試し書きを開く" aria-expanded="false"><canvas id="stroke-preview"></canvas><span class="stroke-preview-hint">試し書き</span></button>
+            <div id="textures" class="texture-btns" role="group" aria-label="質感"></div>
           </div>
           <label class="slider">
             <span class="slider-head"><span>太さ</span><span id="size-value" class="num"></span></span>
@@ -76,10 +75,14 @@
           <div id="swatches" class="swatches"></div>
           <label class="custom-color" title="ほかの色を選ぶ">
             <span id="current-color" class="current-color"></span>
-            <span>ほかの色</span>
+            <span>ほかの色を選ぶ</span>
             <input id="color-custom" type="color">
           </label>
-          <p class="hint">Option を押しながらクリックで絵から色を拾えます</p>
+          <div id="recent-block" hidden>
+            <p class="hint" id="recent-head">最近使った色</p>
+            <div id="recent-colors" class="swatches" role="group" aria-labelledby="recent-head"></div>
+          </div>
+          <p class="hint" title="絵や試し書きを、Option を押しながらクリックすると、そこの色になります">Option＋クリックで色を拾えます</p>
         </div>
       </aside>
 
@@ -175,6 +178,14 @@
   <dialog id="dlg-png" class="dialog">
     <form method="dialog">
       <h2>PNGで保存</h2>
+      <div class="png-size">
+        <span class="png-size-label">大きさ</span>
+        <span id="png-scales" class="png-scales" role="group" aria-label="大きさ">
+          <button type="button" data-k="1">そのまま</button><button type="button" data-k="2">2倍</button><button type="button" data-k="3">3倍</button><button type="button" data-k="4">4倍</button>
+        </span>
+        <span class="png-size-px"><input id="png-w" type="number" min="16" step="1" aria-label="横の画素数"> × <input id="png-h" type="number" min="16" step="1" aria-label="縦の画素数"> px</span>
+      </div>
+      <p class="png-size-note">線を描き直して保存するので、大きくしてもぼやけません。</p>
       <div class="png-choices">
         <div class="png-choice">
           <span class="png-thumb"><canvas id="png-pv-bg"></canvas></span>

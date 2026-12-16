@@ -76,6 +76,50 @@ await page.keyboard.press('Escape');
 await page.waitForTimeout(300);
 check('Esc でも保存しない', !downloaded && !(await page.isVisible('#dlg-png')));
 
+// 大きさの指定
+await page.click('#btn-export-png');
+check('開いたときは「そのまま」', await page.getAttribute('#png-scales [data-k="1"]', 'aria-pressed') === 'true' && +(await page.inputValue('#png-w')) === info.w);
+await page.click('#png-scales [data-k="3"]');
+check('倍率を押すと画素数が変わる', +(await page.inputValue('#png-w')) === info.w * 3 && +(await page.inputValue('#png-h')) === info.h * 3);
+const big = (await save('bg')).png;
+check('3倍：ファイルの大きさが3倍', big.width === info.w * 3 && big.height === info.h * 3, `${big.width}×${big.height}`);
+check('3倍：線と紙の色が同じ場所にある', px(big, mx * 3, my * 3).join() === px(a.png, mx, my).join() && px(big, 6, 6).join() === px(a.png, 2, 2).join());
+// 縁のぼけ幅：線を縦に横切り、紙でも線でもない中間の色の画素を数える。引き伸ばしなら倍率の分だけ増える
+const edge = (png, x, y, r) => { let n = 0; const p0 = px(png, x, y), q = hex(info.bg); for (let i = -r; i <= r; i++) { const c = px(png, x, y + i); if (Math.abs(c[0] - p0[0]) > 12 && Math.abs(c[0] - q[0]) > 12) n++; } return n; };
+check('3倍：縁がぼやけない', edge(big, Math.round(mx * 3), Math.round(my * 3), 200) <= 4, `中間の画素 ${edge(a.png, Math.round(mx), Math.round(my), 70)} → ${edge(big, Math.round(mx * 3), Math.round(my * 3), 200)}`);
+await page.click('#btn-export-png');
+await page.fill('#png-h', '500');
+const small = [Math.round(info.w * 500 / info.h), 500];
+check('縦を入れると横が決まる', +(await page.inputValue('#png-w')) === small[0], await page.inputValue('#png-w'));
+await page.keyboard.press('Enter');
+check('大きさの欄で Enter を押しても保存されない', await page.isVisible('#dlg-png'));
+const sm = (await save('clear')).png;
+check('小さくもできる（透明のまま）', sm.width === small[0] && sm.height === small[1] && px(sm, 2, 2)[3] === 0, `${sm.width}×${sm.height}`);
+await page.click('#btn-export-png');
+await page.fill('#png-w', '99999999'); await page.keyboard.press('Enter');
+const cap = [+(await page.inputValue('#png-w')), +(await page.inputValue('#png-h'))];
+check('大きすぎる数字は上限に直る', cap[0] <= 16000 && cap[1] <= 16000 && cap[0] * cap[1] <= 1.001e8, cap.join('×'));
+await page.keyboard.press('Escape');
+// いろいろな線で、大きく描いてから縮めた絵が元の絵と合うか（紙目・ふんわり・塗り・消しゴム・レイヤーの濃さ・四角の継ぎ目）
+const cmp = await page.evaluate(async () => {
+  const ed = TL.app.editor, e = ed.engine, W = e.width, H = e.height;
+  const mk = (brush, color, size, y, o = {}) => { const n = 120, pts = new Float32Array(n * 4); for (let i = 0; i < n; i++) { pts[i * 4] = W * (0.1 + 0.8 * i / n); pts[i * 4 + 1] = y + 60 * Math.sin(i / 9); pts[i * 4 + 2] = 1; pts[i * 4 + 3] = i * 8; } ed.commit({ type: 'stroke', id: TL.uid(), t: Date.now(), layer: ed.active, brush, color, size, opacity: 0.9, pts, ...o }); };
+  mk('pen', '#1d1f22', 30, H * 0.2, { taper: [80, 120] }); mk('pencil', '#b3261e', 40, H * 0.35); mk('soft', '#3f8fc4', 90, H * 0.6);
+  const r = [W * .2, H * .7, W * .8, H * .7, W * .8, H * .9, W * .2, H * .9];
+  ed.commit({ type: 'fill', id: TL.uid(), t: Date.now(), layer: ed.active, color: '#f5c84c', opacity: 1, poly: new Float32Array([W / 2, H * .8, ...r]), rings: [4], front: 1, dur: 400 });
+  mk('eraser', '#000000', 24, H * 0.36, { opacity: 1 });
+  ed.layerProps(ed.active, { opacity: 0.8 });
+  const c = await e.renderAt(W * 2, H * 2), one = await e.renderAt(W, H);
+  const d = TL.makeCanvas(W, H), dc = d.getContext('2d'); dc.imageSmoothingQuality = 'high'; dc.drawImage(c, 0, 0, W, H);
+  const p = one.getContext('2d').getImageData(0, 0, W, H).data, q = dc.getImageData(0, 0, W, H).data;
+  let s = 0, n = 0; for (let i = 0; i < p.length; i++) { const x = Math.abs(p[i] - q[i]); s += x; if (x > 40) n++; }
+  // 継ぎ目：1024 ごとの境目で、隣の列との差がほかの場所より大きくないか
+  const g = c.getContext('2d').getImageData(0, 0, W * 2, H * 2).data, col = (x) => { let t = 0; for (let y = 0; y < H * 2; y++) { const i = (y * W * 2 + x) * 4; t += Math.abs(g[i] - g[i - 4]); } return t / (H * 2); };
+  return { mean: s / p.length, rate: n / p.length, seam: col(1024), near: Math.max(col(1020), col(1028), col(1016)) };
+});
+check('大きく描いて縮めると元の絵と合う', cmp.mean < 0.6 && cmp.rate < 0.004, `平均の差 ${cmp.mean.toFixed(3)} / 大きく違う画素 ${(cmp.rate * 100).toFixed(3)}%`);
+check('分けて描いた継ぎ目が見えない', cmp.seam < cmp.near * 1.5 + 0.3, `${cmp.seam.toFixed(2)} / ${cmp.near.toFixed(2)}`);
+
 await page.click('#btn-export-png');
 await page.click('.png-bg[data-bg=gray]');
 await page.screenshot({ path: 'out/e2e/png-dialog.png' });

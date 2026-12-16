@@ -67,7 +67,7 @@ TL.Selection = class Selection {
     for (const id of e.order) {
       const L = e.layers.get(id);
       if (!L.visible) continue;
-      for (const o of Selection.liveItems(L)) {
+      for (const o of TL.Engine.liveItems(L)) {
         const v = TL.Engine.shown(o);
         const b = Selection.geomBounds(v, 0);
         if (b[2] < pb[0] || b[0] > pb[2] || b[3] < pb[1] || b[1] > pb[3]) continue;
@@ -90,13 +90,6 @@ TL.Selection = class Selection {
     if (ids.length) setTimeout(() => { if (this.active && !this.drag) this._prepare(); }, 30);
   }
 
-  // レイヤーにいま見えている線（取り消し・削除・レイヤーの消去で消えたものを除く）。下から順
-  static liveItems(L) {
-    let start = 0;
-    for (let i = L.items.length - 1; i >= 0; i--) if (L.items[i].active && L.items[i].ev.type === 'layer-clear') { start = i + 1; break; }
-    return L.items.slice(start).filter((o) => o.active && o.ev.type !== 'layer-clear');
-  }
-
   // ---- クリックで1本選ぶ ----
   // 絵の座標 (x, y) の近くにある線を、選びたい順に返す。
   //   ・画面で 8px 以内なら、少し外れていても拾う
@@ -110,7 +103,7 @@ TL.Selection = class Selection {
       const L = e.layers.get(id);
       if (!L.visible) continue;
       const erasers = [];
-      for (const o of Selection.liveItems(L).reverse()) {
+      for (const o of TL.Engine.liveItems(L).reverse()) {
         const v = TL.Engine.shown(o), b = Selection.cachedBounds(v);
         if (x < b[0] - tol || x > b[2] + tol || y < b[1] - tol || y > b[3] + tol) continue;
         const brush = TL.brushes.BRUSHES[v.brush];
