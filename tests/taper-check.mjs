@@ -54,6 +54,21 @@ check('描画中の表示と確定した線が一致', diff < painted * 0.03, `�
 const ev = await page.evaluate(() => TL.app.editor.engine.events.filter((e) => e.type === 'stroke').at(-1).taper);
 check('線に入り・抜きの長さが記録される', Array.isArray(ev) && ev[0] > 0 && ev[1] > 0, JSON.stringify(ev));
 
+// 拡大して描いても、太さと入り・抜きの比率（＝仕上がりの線の形）が変わらない
+const s0 = await page.evaluate(() => TL.app.editor.view.view.s);
+await page.evaluate(() => TL.app.editor.view.zoomAt(2.5));
+await page.waitForTimeout(100);
+await send('mousePressed', 300, 250);
+for (let x = 310; x <= 900; x += 10) await send('mouseMoved', x, 250);
+await send('mouseReleased', 900, 250);
+await page.waitForTimeout(150);
+const [ev0, evZ] = await page.evaluate(() => TL.app.editor.engine.events.filter((e) => e.type === 'stroke').slice(-2).map((e) => ({ size: e.size, taper: e.taper })));
+const s1 = await page.evaluate(() => TL.app.editor.view.view.s);
+check('拡大して描いても入り・抜きの長さと太さが同じ（線の形が同じ）', JSON.stringify(ev0) === JSON.stringify(evZ), `倍率 ${s0.toFixed(2)}→${s1.toFixed(2)}　${JSON.stringify(ev0)} / ${JSON.stringify(evZ)}`);
+await page.keyboard.press('Meta+z');
+await page.evaluate(() => TL.app.editor.view.zoomAt(1 / 2.5));
+await page.waitForTimeout(100);
+
 // 抜きなし・入りのみ、消しゴムでは無効
 await page.keyboard.press('e');
 check('消しゴムでは入り・抜きを操作できない', await page.$eval('#taper-in', (e) => e.disabled));

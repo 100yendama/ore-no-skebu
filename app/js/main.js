@@ -370,14 +370,14 @@
         input.disabled = !isBrush || erase;
         const label = $(`#taper-${key}-value`);
         label.textContent = erase ? '消しゴムには効きません' : taperLabel(px);
-        label.title = px > 0 ? `画面上で約${Math.round(px)}px` : '';
+        label.title = px > 0 ? `絵の上で約${Math.round(px)}px（太さと同じ単位）` : '';
       }
       this.drawStrokePreview();
       $('#current-color').style.background = this.tool.color;
     },
 
     // いまの設定（ブラシ・色・太さ・濃さ・入り・抜き）で引いた見本の線。
-    // 画面上で約300pxの線を縮めて描くので、入り・抜きの長さと線全体の比率は実際と同じに見える。
+    // 画面上で約300pxの線を縮めて描くので、太さ・入り・抜きと線全体の比率は、いまの表示倍率で描いたときと同じに見える。
     drawStrokePreview() {
       const c = $('#stroke-preview');
       const box = c.parentElement, dpr = window.devicePixelRatio || 1;
@@ -408,7 +408,7 @@
       const stroke = {
         brush: erase ? 'pen' : brushId, color: erase ? '#b4bcc4' : this.tool.color,
         size: width, opacity: erase ? 1 : this.tool.opacity, pts,
-        taper: erase ? null : [this.tool.taper[0] * g, this.tool.taper[1] * g],
+        taper: erase ? null : [this.tool.taper[0] * s * g, this.tool.taper[1] * s * g], // 絵の上の px → 画面上の px → 見本の px
       };
       if (!this._pvScratch || this._pvScratch.width !== W || this._pvScratch.height !== H) this._pvScratch = TL.makeCanvas(W, H, true);
       TL.brushes.drawStroke(c, this._pvScratch, stroke);
@@ -715,7 +715,7 @@
   };
 
   // 太さスライダーは対数目盛り（0..100 → 0.5..120px）
-  // 入り・抜き：スライダー 0–100 → 画面上の px（0–240、短い側を細かく調整できるよう2乗）
+  // 入り・抜き：スライダー 0–100 → 絵の上の px（0–240、短い側を細かく調整できるよう2乗）
   const taperPx = (v) => Math.round(240 * (v / 100) ** 2 * 10) / 10;
   const taperLabel = (px) => (px <= 0 ? 'なし' : px < 30 ? '短め' : px < 90 ? 'ふつう' : px < 170 ? '長め' : 'とても長い');
   const sizeFromSlider = (v) => Math.round(0.5 * Math.pow(240, v / 100) * 10) / 10;

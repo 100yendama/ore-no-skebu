@@ -295,8 +295,9 @@ TL.CanvasView = class CanvasView {
     if (!layer.visible) { this.host.notify('非表示のレイヤーには描けません。目のアイコンで表示してから描いてください。'); return; }
     const brush = TL.brushes.BRUSHES[tool.brush];
     if (!e.byKey) try { this.canvas.setPointerCapture(e.pointerId); } catch (_) { /* ボタンを押していないカーソルは捕まえられない */ }
-    // 入り・抜きの長さは画面上の px で設定し、描き始めの倍率で絵の上の px に直して線に記録する
-    const tp = !brush.erase && tool.taper ? tool.taper.map((v) => Math.round((v / this.view.s) * 10) / 10) : null;
+    // 入り・抜きの長さは太さと同じく絵の上の px。拡大して描いても縮小して描いても、仕上がりの線の形は同じになる
+    // （以前は画面上の px にしていたため、拡大して描くと太さに対して入り・抜きが短くなっていた）
+    const tp = !brush.erase && tool.taper ? tool.taper.map((v) => Math.round(v * 10) / 10) : null;
     const taper = tp && (tp[0] > 0 || tp[1] > 0) ? tp : null;
     this.stroke = {
       id: e.pointerId, layer: layer.id, brushId: tool.brush, brush, erase: !!brush.erase,
