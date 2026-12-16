@@ -44,10 +44,6 @@
     <div class="workspace">
       <aside class="rail" aria-label="道具">
         <div id="tools" class="tools"></div>
-        <button id="active-layer-chip" class="active-layer-chip" title="描く先のレイヤー（クリックでレイヤー一覧を開く）">
-          <span class="chip-head">描く先</span>
-          <span class="chip-body"><canvas id="active-layer-thumb" class="chip-thumb" width="32" height="24"></canvas><span id="active-layer-name" class="chip-name"></span></span>
-        </button>
         <div class="rail-block">
           <button id="btn-scratch" class="stroke-preview" type="button" title="いまの設定で引いた線の見本&#10;押すと試し書きできます" aria-label="試し書きを開く" aria-expanded="false"><canvas id="stroke-preview"></canvas><span class="stroke-preview-hint">試し書き</span></button>
           <div class="texture" role="group" aria-labelledby="texture-head">
@@ -69,6 +65,10 @@
           <label class="slider" title="描き終わりを細くする長さ">
             <span class="slider-head"><span>抜き</span><span id="taper-out-value"></span></span>
             <input id="taper-out" type="range" min="0" max="100" step="1">
+          </label>
+          <label class="slider" title="強くするほどゆらぎが消えてなめらかになります。そのぶん、小さな丸みや角もゆるやかになります">
+            <span class="slider-head"><span>手ぶれ補正</span><span id="stabilizer-value"></span></span>
+            <input id="stabilizer" type="range" min="0" max="100" step="1">
           </label>
         </div>
         <div class="rail-block">
@@ -223,6 +223,7 @@
   <script src="js/timelapse.js"></script>
   <script src="js/fileio.js"></script>
   <script src="js/selection.js"></script>
+  <script src="js/stabilizer.js"></script>
   <script src="js/canvas-view.js"></script>
   <script src="js/scratch.js"></script>
   <script src="js/main.js"></script>

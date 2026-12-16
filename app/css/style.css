@@ -108,21 +108,9 @@ button[aria-pressed="true"].quiet { background: var(--accent-soft); color: #1d5f
 .tool[aria-pressed="true"] { background: var(--accent-soft); color: #1d5f80; }
 .tool[aria-pressed="true"]::before { content: ""; position: absolute; left: -8px; top: 6px; bottom: 6px; width: 3px; background: var(--accent); border-radius: 0 2px 2px 0; }
 .tool-label { font-size: 13px; }
-.active-layer-chip {
-  margin-top: 8px; padding: 6px 8px; border: 1px solid var(--line); border-radius: var(--radius-s);
-  background: #fff; display: flex; flex-direction: column; align-items: stretch; gap: 4px; text-align: left;
-}
-.active-layer-chip:hover { border-color: var(--accent); }
-.chip-head { font-size: 11px; color: var(--muted); }
-.chip-body { display: flex; align-items: center; gap: 6px; min-width: 0; }
-.chip-thumb { width: 32px; height: 24px; flex: none; border-radius: 2px; background: #fff; box-shadow: 0 0 0 1.5px var(--accent); object-fit: contain; }
-.chip-name { font-size: 12px; font-weight: 600; color: #1d5f80; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.active-layer-chip.flash { animation: chip-flash .6s ease-out; }
-@keyframes chip-flash { from { background: var(--accent-soft); } to { background: #fff; } }
-@media (prefers-reduced-motion: reduce) { .active-layer-chip.flash { animation: none; } }
 .rail-block { border-top: 1px solid var(--line); margin-top: 8px; padding-top: 10px; display: flex; flex-direction: column; gap: 10px; }
 .stroke-preview {
-  position: relative; display: block; width: 100%; height: 48px; padding: 0; border: none;
+  position: relative; display: block; width: 100%; height: 112px; padding: 0; border: none;
   background: #fff; border-radius: var(--radius-s); box-shadow: inset 0 0 0 1px var(--line); overflow: hidden;
 }
 .stroke-preview canvas { display: block; width: 100%; height: 100%; pointer-events: none; }
@@ -299,8 +287,6 @@ legend { color: var(--muted); margin-bottom: 6px; padding: 0; }
 /* ---------------------------------------------------------------- 狭い画面 */
 @media (max-width: 900px) {
   .workspace { grid-template-columns: 64px 1fr auto; }
-  .chip-head, .chip-name { display: none; }
-  .chip-body { justify-content: center; }
   .tool-label, .rail .hint, .custom-color > span:not(.current-color) { display: none; }
   .tool { justify-content: center; }
   .swatches { grid-template-columns: repeat(2, 1fr); }

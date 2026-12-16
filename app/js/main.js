@@ -179,6 +179,7 @@
     doc: null, engine: null, writer: null, view: null,
     tool: { id: 'pen', brush: 'pencil', color: '#1d1f22', size: 4, opacity: 0.9, taper: [0, 0] },
     taperUI: { in: 0, out: 0 }, // スライダー値 0–100。消しゴム以外に共通
+    stabUI: 50, // 手ぶれ補正のスライダー値 0–100。ペンと消しゴムに共通
     texture: 'pencil',
     // 太さ・濃さはペンの質感をまたいで共通。消しゴムだけ別に覚える
     prefs: { draw: { size: 4, opacity: 0.9 }, eraser: { size: 28 } },
@@ -200,9 +201,12 @@
       this.tool.color = localStorage.getItem('tl.color') || this.tool.color;
       try { Object.assign(this.taperUI, JSON.parse(localStorage.getItem('tl.taper') || '{}')); } catch (_) { /* 既定値のまま */ }
       this.tool.taper = [taperPx(this.taperUI.in), taperPx(this.taperUI.out)];
+      const stab = localStorage.getItem('tl.stabilizer');
+      if (stab !== null && +stab >= 0 && +stab <= 100) this.stabUI = +stab;
 
       this.view = new TL.CanvasView($('#stage'), {
         tool: () => this.tool,
+        smoothing: () => stabSigma(this.stabUI),
         activeLayer: () => this.engine?.layers.get(this.active),
         commit: (ev) => this.commit(ev),
         pickColor: (hex) => { this.setColor(hex); notify(`色を ${hex} にしました。`); },
@@ -217,6 +221,7 @@
         scale: () => this.view.view.s,
         bg: () => this.engine?.bg || '#fff',
         pressure: (e) => this.view._pressure(e),
+        smoothing: () => stabSigma(this.stabUI),
         // 選択・移動の道具のときに開いたら、ペンに持ち替えて試せるようにする
         beforeOpen: () => { if (!this.tool.brush) this.setTool('pen'); },
       });
@@ -229,7 +234,6 @@
       $('#btn-redo').onclick = () => this.redo();
       $('#zoom-label').onclick = () => this.view.fit();
       $('#btn-layers').onclick = () => this.toggleLayers();
-      $('#active-layer-chip').onclick = () => { this.toggleLayers(); this.renderLayers(); };
       $('#btn-export-png').onclick = () => this.openPngDialog();
       document.querySelectorAll('.png-bg').forEach((b) => b.addEventListener('click', () => {
         $('#png-thumb-clear').dataset.bg = b.dataset.bg;
@@ -289,6 +293,12 @@
           this.syncRail();
         });
       }
+      const stabInput = $('#stabilizer');
+      stabInput.addEventListener('input', () => {
+        this.stabUI = +stabInput.value;
+        localStorage.setItem('tl.stabilizer', String(this.stabUI));
+        this.syncRail();
+      });
       this.setTool('pen');
     },
 
@@ -384,13 +394,16 @@
         label.textContent = erase ? '消しゴムには効きません' : taperLabel(px);
         label.title = px > 0 ? `絵の上で約${Math.round(px)}px（太さと同じ単位）` : '';
       }
+      $('#stabilizer').value = this.stabUI;
+      $('#stabilizer').disabled = !isBrush;
+      $('#stabilizer-value').textContent = stabLabel(this.stabUI);
       this.drawStrokePreview();
       $('#current-color').style.background = this.tool.color;
     },
 
     // いまの設定（ブラシ・色・太さ・濃さ・入り・抜き）で引いた見本の線。
-    // いまの表示倍率で画面に描いたときと同じ大きさで描く（太さも入り・抜きも同じ倍率）。
-    // 太すぎて欄に収まらないときだけ、線全体を同じ割合で縮める。形（太さと入り・抜きの比率）は変わらない。
+    // いまの表示倍率で画面に描いたときと同じ大きさ（実物大）で描く。
+    // 太すぎて欄に収まらないときも縮めず、はみ出した分は欄で切れる（欄の高さを変えると下のスライダーが動いてしまうため）。
     drawStrokePreview() {
       const c = $('#stroke-preview');
       const box = c.parentElement, dpr = window.devicePixelRatio || 1;
@@ -404,10 +417,8 @@
       if (!brushId) return;
       const erase = brushId === 'eraser';
       const s = (this.view?.view.s || 1) * dpr; // 絵の上の px → 見本の px
-      const real = this.tool.size * s, cap = H * 0.42;
-      const k = real > cap ? cap / real : 1;
-      const width = Math.max(1.5 * dpr, real * k);
-      const pad = width / 2 + 4 * dpr, amp = Math.max(0, H / 2 - pad);
+      const width = Math.max(1.5 * dpr, this.tool.size * s);
+      const pad = Math.min(width / 2 + 4 * dpr, W / 4), amp = Math.max(0, H / 2 - width / 2 - 4 * dpr);
       const x0 = pad, x1 = W - pad, n = Math.max(2, Math.ceil((x1 - x0) / (0.75 * dpr)));
       const pts = new Float32Array(n * 4);
       for (let i = 0; i < n; i++) {
@@ -420,7 +431,7 @@
       const stroke = {
         brush: erase ? 'pen' : brushId, color: erase ? '#b4bcc4' : this.tool.color,
         size: width, opacity: erase ? 1 : this.tool.opacity, pts,
-        taper: erase ? null : [this.tool.taper[0] * s * k, this.tool.taper[1] * s * k],
+        taper: erase ? null : [this.tool.taper[0] * s, this.tool.taper[1] * s],
       };
       if (!this._pvScratch || this._pvScratch.width !== W || this._pvScratch.height !== H) this._pvScratch = TL.makeCanvas(W, H, true);
       TL.brushes.drawStroke(c, this._pvScratch, stroke);
@@ -434,7 +445,6 @@
       this.engine = TL.Engine.replay(events);
       this.writer = TL.storage.writer(id, events.length);
       this.active = doc.activeLayer && this.engine.order.includes(doc.activeLayer) ? doc.activeLayer : this.engine.order.at(-1);
-      this._chipLayer = null;
       $('#gallery').hidden = true;
       $('#editor').hidden = false;
       $('#doc-title').value = doc.name;
@@ -551,11 +561,6 @@
       const L = this.engine.layers.get(this.active);
       $('#layer-opacity').value = Math.round((L?.opacity ?? 1) * 100);
       $('#layer-opacity-label').textContent = L ? `「${L.name}」の濃さ` : 'レイヤーの濃さ';
-      $('#active-layer-name').textContent = L?.name ?? '';
-      const chip = $('#active-layer-chip');
-      chip.title = L ? `描く先：${L.name}${L.visible ? '' : '（非表示）'}　クリックでレイヤー一覧を${this.layersOpen ? '閉じる' : '開く'}` : '';
-      if (this._chipLayer && this._chipLayer !== this.active) { chip.classList.remove('flash'); void chip.offsetWidth; chip.classList.add('flash'); }
-      this._chipLayer = this.active;
       $('#layer-del').disabled = this.engine.order.length <= 1;
       const i = this.engine.order.indexOf(this.active);
       $('#layer-up').disabled = i >= this.engine.order.length - 1;
@@ -617,13 +622,6 @@
       const c = r.thumb, ctx = c.getContext('2d');
       ctx.clearRect(0, 0, c.width, c.height);
       ctx.drawImage(L.canvas, 0, 0, c.width, c.height);
-      if (id === this.active) {
-        const t = $('#active-layer-thumb'), tc = t.getContext('2d');
-        const k = Math.min(t.width / L.canvas.width, t.height / L.canvas.height);
-        const w = L.canvas.width * k, h = L.canvas.height * k;
-        tc.clearRect(0, 0, t.width, t.height);
-        tc.drawImage(L.canvas, (t.width - w) / 2, (t.height - h) / 2, w, h);
-      }
     },
 
     layerProps(id, props) { this.commit({ type: 'layer-props', t: Date.now(), layer: id, props }); },
@@ -730,6 +728,9 @@
   // 太さスライダーは対数目盛り（0..100 → 0.5..120px）
   // 入り・抜き：スライダー 0–100 → 絵の上の px（0–240、短い側を細かく調整できるよう2乗）
   const taperPx = (v) => Math.round(240 * (v / 100) ** 2 * 10) / 10;
+  // 手ぶれ補正：スライダー 0–100 → 前後ならしの幅（画面 px）。50 で約12、75 で約29、100 で 55
+  const stabSigma = (v) => 55 * (v / 100) ** 2.2;
+  const stabLabel = (v) => (v < 25 ? '弱め' : v < 60 ? 'ふつう' : v < 85 ? '強め' : '最大');
   const taperLabel = (px) => (px <= 0 ? 'なし' : px < 30 ? '短め' : px < 90 ? 'ふつう' : px < 170 ? '長め' : 'とても長い');
   const sizeFromSlider = (v) => Math.round(0.5 * Math.pow(240, v / 100) * 10) / 10;
   const sliderFromSize = (s) => Math.round((Math.log(s / 0.5) / Math.log(240)) * 100);

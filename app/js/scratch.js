@@ -6,7 +6,7 @@ window.TL = window.TL || {};
 
 TL.Scratch = class Scratch {
   constructor(host) {
-    this.host = host; // { tool(), scale(), bg(), pressure(e), beforeOpen() }
+    this.host = host; // { tool(), scale(), bg(), pressure(e), smoothing(), beforeOpen() }
     this.el = document.getElementById('scratch');
     this.canvas = document.getElementById('scratch-canvas');
     this.strokes = [];
@@ -138,7 +138,8 @@ TL.Scratch = class Scratch {
       this.hover = { clientX: e.clientX, clientY: e.clientY, pointerType: e.pointerType };
       if (!this.cur || (!this.cur.byKey && this.cur.id !== e.pointerId)) return;
       const evs = e.getCoalescedEvents ? e.getCoalescedEvents() : [];
-      for (const ce of (evs.length ? evs : [e])) this._add(...this._pos(ce), this.host.pressure(ce), ce.timeStamp);
+      for (const ce of (evs.length ? evs : [e])) this.cur.stab.add(...this._pos(ce), this.host.pressure(ce), ce.timeStamp);
+      this.cur.stab.settle();
       this._requestRender();
     });
     const up = (e, cancelled) => {
@@ -191,41 +192,20 @@ TL.Scratch = class Scratch {
     const [x, y] = this._pos(e);
     this.cur = {
       id: e.pointerId, byKey, brush: tool.brush, erase: !!brush.erase,
-      color: tool.color, size: tool.size * k, opacity: tool.opacity, k,
+      color: tool.color, size: tool.size * k, opacity: tool.opacity,
       taper: tp && (tp[0] > 0 || tp[1] > 0) ? tp : null,
-      pts: [], ts0: e.timeStamp, sx: x, sy: y, sp: this.host.pressure(e), fdx: 0, fdy: 0, ft: e.timeStamp,
+      stab: new TL.Stabilizer(this.dpr, this.host.smoothing?.() ?? 0, 0.5 * k),
     };
-    this._add(x, y, this.cur.sp, e.timeStamp, true);
+    this.cur.pts = this.cur.stab.pts;
+    this.cur.stab.add(x, y, this.host.pressure(e), e.timeStamp, true);
+    this.cur.stab.settle();
     this._requestRender();
-  }
-
-  // 手ぶれ補正はキャンバスと同じ（速さは画面上の px/s で測る）
-  _add(rx, ry, rp, ts, first = false, last = false) {
-    const st = this.cur;
-    if (first || last) { st.sx = rx; st.sy = ry; } else {
-      const { FMIN, BETA, DCUT } = TL.CanvasView.STABILIZER;
-      const dt = Math.max(1, ts - st.ft) / 1000;
-      st.ft = ts;
-      const alpha = (fc) => 1 / (1 + 1 / (2 * Math.PI * fc * dt));
-      const aD = alpha(DCUT);
-      st.fdx += aD * ((rx - st.sx) / dt - st.fdx);
-      st.fdy += aD * ((ry - st.sy) / dt - st.fdy);
-      const a = alpha(FMIN + BETA * Math.hypot(st.fdx, st.fdy) / this.dpr);
-      st.sx += a * (rx - st.sx);
-      st.sy += a * (ry - st.sy);
-    }
-    st.sp += (rp - st.sp) * (first ? 1 : 0.5);
-    const n = st.pts.length, minD = 0.5 * st.k;
-    if (!first && !last && n >= 4) {
-      const dx = st.sx - st.pts[n - 4], dy = st.sy - st.pts[n - 3];
-      if (dx * dx + dy * dy < minD * minD) return;
-    }
-    st.pts.push(st.sx, st.sy, st.sp, Math.max(0, ts - st.ts0));
   }
 
   _end(e) {
     const st = this.cur;
-    if (st.pts.length >= 4) this._add(...this._pos(e), st.sp, e.timeStamp, false, true);
+    st.stab.add(...this._pos(e), st.stab.sp, e.timeStamp, false, true);
+    st.stab.settle(true);
     const stroke = this._strokeOf(st);
     this.cur = null;
     this.undoStack.push(this.strokes);

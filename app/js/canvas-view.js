@@ -26,7 +26,7 @@ TL.CanvasView = class CanvasView {
     new ResizeObserver(() => this.resize()).observe(container);
     this._bind();
     const loop = () => {
-      if (this.stroke && this.dirty) this._flushLive();
+      if (this.stroke?.tailStale) this._flushLive();
       if (this.needsDraw) { this.needsDraw = false; this._draw(); }
       requestAnimationFrame(loop);
     };
@@ -224,6 +224,7 @@ TL.CanvasView = class CanvasView {
         const [x, y] = this.toDoc(ce.clientX, ce.clientY);
         this._addPoint(x, y, this._pressure(ce), ce.timeStamp);
       }
+      this._settle();
     }
     this.redraw();
   }
@@ -302,75 +303,63 @@ TL.CanvasView = class CanvasView {
     this.stroke = {
       id: e.pointerId, layer: layer.id, brushId: tool.brush, brush, erase: !!brush.erase,
       color: tool.color, size: tool.size, opacity: tool.opacity,
-      t0: Date.now(), ts0: e.timeStamp, pts: [], stamper: TL.brushes.Stamper.for(brush),
-      sx: x, sy: y, sp: this._pressure(e), started: false, box: null,
-      taper, cum: [], committed: 0, tailBox: null,
+      t0: Date.now(), stamper: TL.brushes.Stamper.for(brush),
+      started: false, box: null, taper, cum: [], committed: 0, tailBox: null, tailStale: false,
+      stab: new TL.Stabilizer(1 / this.view.s, this.host.smoothing?.() ?? 0, 0.5),
     };
+    this.stroke.pts = this.stroke.stab.pts;
     if (this.stroke.erase) {
       const w = this.work.getContext('2d');
       w.globalCompositeOperation = 'copy';
       w.drawImage(layer.canvas, 0, 0);
       w.globalCompositeOperation = 'source-over';
     }
-    this._addPoint(x, y, this.stroke.sp, e.timeStamp, true);
-  }
-
-  // 手ぶれ補正（設定なし・常時有効）。動きの速さで補正の強さを自動で変える（One Euro Filter）。
-  // ゆっくり描くとき：ガタつきが目立つので強く均す。速く描くとき：線は自然になめらかなので弱めて遅れを減らす。
-  // 速さは画面上の px/s で測るので、拡大・縮小しても効き方は同じ。
-  _stabilize(st, rx, ry, ts) {
-    const { FMIN, BETA, DCUT } = TL.CanvasView.STABILIZER;
-    const dt = Math.max(1, ts - st.ft) / 1000;
-    st.ft = ts;
-    const alpha = (fc) => 1 / (1 + 1 / (2 * Math.PI * fc * dt));
-    const aD = alpha(DCUT);
-    st.fdx += aD * ((rx - st.sx) / dt - st.fdx);
-    st.fdy += aD * ((ry - st.sy) / dt - st.fdy);
-    const speed = Math.hypot(st.fdx, st.fdy) * this.view.s;
-    const a = alpha(FMIN + BETA * speed);
-    st.sx += a * (rx - st.sx);
-    st.sy += a * (ry - st.sy);
+    this._addPoint(x, y, this._pressure(e), e.timeStamp, true);
+    this._settle();
   }
 
   _addPoint(rx, ry, rp, ts, first = false, last = false) {
-    const st = this.stroke;
-    if (first || last) { st.sx = rx; st.sy = ry; } else this._stabilize(st, rx, ry, ts);
-    if (first) { st.fdx = st.fdy = 0; st.ft = ts; }
-    st.sp += (rp - st.sp) * (first ? 1 : 0.5);
-    const n = st.pts.length;
-    if (!first && !last && n >= 4) {
-      const dx = st.sx - st.pts[n - 4], dy = st.sy - st.pts[n - 3];
-      if (dx * dx + dy * dy < 0.25) return;
+    this.stroke.stab.add(rx, ry, rp, ts, first, last);
+  }
+
+  // 追加した点を手ぶれ補正でならし、もう形も太さも変わらない部分を live に描く。残りは _rebuildTail が毎フレーム描く
+  _settle(end = false) {
+    const st = this.stroke, from = st.stab.frozen;
+    st.stab.settle(end);
+    const pts = st.pts, np = pts.length / 4;
+    st.cum.length = Math.min(st.cum.length, from);
+    for (let i = st.cum.length; i < np; i++) {
+      st.cum.push(i ? st.cum[i - 1] + Math.hypot(pts[i * 4] - pts[i * 4 - 4], pts[i * 4 + 1] - pts[i * 4 - 3]) : 0);
     }
-    // 保存時と同じ Float32 に丸めてから使うと、ライブ描画と再生の結果が一致する
-    const x = Math.fround(st.sx), y = Math.fround(st.sy), p = Math.fround(st.sp), dt = Math.max(0, ts - st.ts0);
-    st.pts.push(x, y, p, dt);
-    const np = st.pts.length / 4;
-    st.cum.push(np > 1 ? st.cum[np - 2] + Math.hypot(x - st.pts[np * 4 - 8], y - st.pts[np * 4 - 7]) : 0);
-    // 終点からの距離が抜きの長さ以上になった点は、もう太さが変わらないので確定させる
-    const outLen = st.taper ? st.taper[1] : 0, total = st.cum[np - 1];
-    const seg = st.brush.soft ? [] : new Path2D();
-    let fed = false;
-    while (st.committed < np && total - st.cum[st.committed] >= outLen) {
+    // 形が決まった点のうち、その先にも抜きの長さ以上の決まった線がある点は、もう太さも変わらないので確定させる
+    const outLen = st.taper ? st.taper[1] : 0, fz = st.stab.frozen, total = fz ? st.cum[fz - 1] : 0;
+    const seg = st.brush.soft ? [] : new Path2D(), c0 = st.committed;
+    while (st.committed < fz && total - st.cum[st.committed] >= outLen) {
       const i = st.committed++;
-      const r = TL.brushes.tailRadius(TL.brushes.baseRadius(st.brush, st, st.pts[i * 4 + 2], st.cum[i]), st, total - st.cum[i]);
-      st.stamper.feed(seg, st.pts[i * 4], st.pts[i * 4 + 1], r);
-      fed = true;
+      st.stamper.feed(seg, pts[i * 4], pts[i * 4 + 1], TL.brushes.baseRadius(st.brush, st, pts[i * 4 + 2], st.cum[i]));
     }
-    if (fed) {
+    st.started = true;
+    if (st.committed > c0) {
       const ctx = this.live.getContext('2d');
       if (st.brush.soft) TL.brushes.stampDabs(ctx, seg, st.color, st.opacity);
       else { ctx.fillStyle = st.erase ? '#000' : st.color; ctx.fill(seg); }
+      const m = st.size / 2 + 3, box = [Infinity, Infinity, -Infinity, -Infinity];
+      for (let i = Math.max(0, c0 - 1); i < st.committed; i++) {
+        box[0] = Math.min(box[0], pts[i * 4] - m); box[1] = Math.min(box[1], pts[i * 4 + 1] - m);
+        box[2] = Math.max(box[2], pts[i * 4] + m); box[3] = Math.max(box[3], pts[i * 4 + 1] + m);
+      }
+      this._markDirty(box);
     }
-    const px = st.started ? st.lastX : x, py = st.started ? st.lastY : y;
-    st.started = true; st.lastX = x; st.lastY = y;
-    const m = st.size / 2 + 3;
-    const box = [Math.min(px, x) - m, Math.min(py, y) - m, Math.max(px, x) + m, Math.max(py, y) + m];
-    this.dirty = this.dirty ? [Math.min(this.dirty[0], box[0]), Math.min(this.dirty[1], box[1]), Math.max(this.dirty[2], box[2]), Math.max(this.dirty[3], box[3])] : box;
-    st.box = st.box ? [Math.min(st.box[0], box[0]), Math.min(st.box[1], box[1]), Math.max(st.box[2], box[2]), Math.max(st.box[3], box[3])] : box;
+    st.tailStale = true;
   }
 
-  // 抜きのかかる末尾（未確定の点）を、いまの終点を基準に描き直す
+  _markDirty(b) {
+    const u = (a) => (a ? [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[2], b[2]), Math.max(a[3], b[3])] : b.slice());
+    this.dirty = u(this.dirty);
+    this.stroke.box = u(this.stroke.box);
+  }
+
+  // まだ形か太さが変わりうる末尾（手ぶれ補正の途中・抜きのかかる部分）を、いまの終点を基準に描き直す
   _rebuildTail() {
     const st = this.stroke;
     const old = st.tailBox && TL.brushes.clampBox(st.tailBox, this.engine.width, this.engine.height);
@@ -397,17 +386,16 @@ TL.CanvasView = class CanvasView {
 
   _flushLive() {
     const st = this.stroke;
-    let tb = null, tailPath = null;
-    if (!st.erase && st.taper && st.taper[1] > 0) {
-      const prev = st.tailBox && st.tailBox.slice();
-      const r = this._rebuildTail();
-      tb = r.box; tailPath = r.path;
-      for (const bx of [prev, tb]) if (bx && isFinite(bx[0])) {
-        this.dirty = this.dirty ? [Math.min(this.dirty[0], bx[0]), Math.min(this.dirty[1], bx[1]), Math.max(this.dirty[2], bx[2]), Math.max(this.dirty[3], bx[3])] : bx.slice();
-        st.box = st.box ? [Math.min(st.box[0], bx[0]), Math.min(st.box[1], bx[1]), Math.max(st.box[2], bx[2]), Math.max(st.box[3], bx[3])] : bx.slice();
-      }
-      if (!tailPath) tb = null;
+    st.tailStale = false;
+    const prev = st.tailBox && st.tailBox.slice();
+    const { box: tb, path: tailPath } = this._rebuildTail();
+    for (const bx of [prev, tb]) if (bx && isFinite(bx[0])) this._markDirty(bx);
+    if (tb) {
+      const t = this.tail.getContext('2d');
+      if (st.brush.soft) TL.brushes.stampDabs(t, tailPath, st.color, st.opacity);
+      else { t.fillStyle = st.erase ? '#000' : st.color; t.fill(tailPath); }
     }
+    if (!this.dirty) return;
     const b = TL.brushes.clampBox(this.dirty, this.engine.width, this.engine.height);
     this.dirty = null;
     if (!b) return;
@@ -420,14 +408,10 @@ TL.CanvasView = class CanvasView {
       w.drawImage(L.canvas, 0, 0);
       w.globalCompositeOperation = 'destination-out';
       w.drawImage(this.live, 0, 0);
+      w.drawImage(this.tail, 0, 0);
       w.restore();
     } else {
       const p = this.preview.getContext('2d');
-      if (tb) {
-        const t = this.tail.getContext('2d');
-        if (st.brush.soft) TL.brushes.stampDabs(t, tailPath, st.color, st.opacity);
-        else { t.fillStyle = st.color; t.fill(tailPath); }
-      }
       p.save();
       // destination-in は描画範囲外を全部消すので、更新矩形にクリップする
       p.beginPath(); p.rect(...b); p.clip();
@@ -458,7 +442,8 @@ TL.CanvasView = class CanvasView {
   _endStroke(e) {
     const st = this.stroke;
     const [x, y] = this.toDoc(e.clientX, e.clientY);
-    if (st.pts.length >= 4) this._addPoint(x, y, st.sp, e.timeStamp, false, true);
+    this._addPoint(x, y, st.stab.sp, e.timeStamp, false, true);
+    st.stab.settle(true);
     const ev = {
       type: 'stroke', id: TL.uid(), t: st.t0, layer: st.layer, brush: st.brushId,
       color: st.color, size: st.size, opacity: st.opacity, pts: new Float32Array(st.pts),
