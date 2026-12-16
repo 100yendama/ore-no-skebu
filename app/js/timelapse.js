@@ -22,7 +22,7 @@ TL.timelapse = (() => {
     let src = events;
     if (mode === 'final') {
       src = events.filter((ev) => {
-        if (ev.type === 'undo' || ev.type === 'redo' || ev.type === 'transform') return false;
+        if (ev.type === 'undo' || ev.type === 'redo' || ev.type === 'transform' || ev.type === 'delete') return false;
         if (ev.id && !alive.has(ev.id)) return false;
         return true;
       }).map((ev) => fin.ops.get(ev.id)?.view || ev);

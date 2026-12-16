@@ -268,7 +268,7 @@
       tools.append(el('button', { class: 'tool', 'data-tool': 'pen', title: 'ペン（1：なめらか　2：ざらざら　3：ふんわり）\nShift を押しながらカーソルを動かすと、クリックしなくても描けます', 'aria-label': 'ペン', onclick: () => this.setTool('pen') }, [icon('pen'), el('span', { class: 'tool-label', text: 'ペン' })]));
       tools.append(el('button', { class: 'tool', 'data-tool': 'eraser', title: '消しゴム（E）\nShift を押しながらカーソルを動かすと、クリックしなくても消せます', 'aria-label': '消しゴム', onclick: () => this.setTool('eraser') }, [icon('eraser'), el('span', { class: 'tool-label', text: '消しゴム' })]));
       tools.append(el('button', { class: 'tool', 'data-tool': 'fill', title: '塗りつぶし（F）：線で囲まれたところを押すと塗ります\n押したまま左右に動かすと、どのくらいのすき間まで閉じているとみなすかが変わります', 'aria-label': '塗りつぶし', onclick: () => this.setTool('fill') }, [icon('fill'), el('span', { class: 'tool-label', text: '塗りつぶし' })]));
-      tools.append(el('button', { class: 'tool', 'data-tool': 'select', title: '選択（S）：線を囲んで移動・拡大縮小', 'aria-label': '選択', onclick: () => this.setTool('select') }, [icon('lasso'), el('span', { class: 'tool-label', text: '選択' })]));
+      tools.append(el('button', { class: 'tool', 'data-tool': 'select', title: '選択（S）：線をクリックするか囲んで選び、移動・拡大縮小・削除', 'aria-label': '選択', onclick: () => this.setTool('select') }, [icon('lasso'), el('span', { class: 'tool-label', text: '選択' })]));
       tools.append(el('button', { class: 'tool', 'data-tool': 'hand', title: '手のひら（スペースを押しながらでも移動できます）', 'aria-label': '手のひら', onclick: () => this.setTool('hand') }, [icon('hand'), el('span', { class: 'tool-label', text: '移動' })]));
 
       $('#textures').replaceChildren(...TEXTURES.map((t) => el('button', {
@@ -308,7 +308,7 @@
       if (this.tool.id === 'select' && id !== 'select') this.view?.sel.clear();
       if (id === 'select' && this.tool.id !== 'select' && !this._selectHinted) {
         this._selectHinted = true;
-        notify('動かしたい線をぐるっと囲んでください。枠の中をドラッグで移動、つまみで拡大縮小できます。', 6000);
+        notify('線をクリックすると1本だけ、ぐるっと囲むとまとめて選べます。枠の中をドラッグで移動、つまみで拡大縮小できます。', 6000);
       }
       if (id === 'fill' && this.tool.id !== 'fill' && !this._fillHinted) {
         this._fillHinted = true;
@@ -347,6 +347,7 @@
       keep.addEventListener('change', () => { this.view.sel.keepWidth = keep.checked; localStorage.setItem('tl.keepWidth', keep.checked ? '1' : '0'); });
       const bar = el('div', { class: 'sel-bar', id: 'sel-bar', hidden: true }, [
         el('label', { class: 'sel-keep', title: 'オン：大きさを変えても線の太さはそのまま　オフ：線の太さも一緒に変わる' }, [keep, el('span', { text: '線の太さを変えない' })]),
+        el('button', { class: 'quiet danger', id: 'sel-remove', text: '消す', title: '選んだ線を消す（Delete）', onclick: () => this.view.sel.remove() }),
         el('button', { class: 'quiet', text: '選択をやめる', onclick: () => this.view.sel.clear() }),
       ]);
       bar.addEventListener('pointerdown', (e) => e.stopPropagation());
@@ -723,6 +724,7 @@
       if (mod && k === 's') { e.preventDefault(); this.saveMeta(true).then(() => notify('保存しました。描いた内容は自動でも保存されています。')); return; }
       if (mod) return;
       if (e.key === 'Escape' && (this.view.cancelFill() || this.view.sel.cancel())) return;
+      if ((e.key === 'Delete' || e.key === 'Backspace') && this.view.sel.remove()) { e.preventDefault(); return; }
       const tex = TEXTURES.find((t) => t.key === k);
       if (tex) { this.setTexture(tex.id); return; }
       const map = { e: 'eraser', f: 'fill', h: 'hand', s: 'select' };

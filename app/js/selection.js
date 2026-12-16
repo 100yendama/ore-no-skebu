@@ -1,7 +1,9 @@
-// 範囲選択：囲んだ線を選んで、移動・拡大縮小する。
+// 選択：クリックした線、または囲んだ線を選んで、移動・拡大縮小・削除する。
+//   ・線をクリック → その1本だけを選ぶ（カーソルを近づけると、選ばれる線に色が付く）。同じ場所をもう一度クリックすると、下に重なった線に替わる
 //   ・ぐるっと囲む → 線の半分以上が囲みの中にある線を選ぶ（表示中の全レイヤーが対象）
 //   ・枠の中をドラッグ → 移動 / 四隅のつまみ → 縦横比を保って拡大縮小（Shift で自由に）/ 辺のつまみ → 縦か横だけ
 //   ・「線の太さを変えない」がオンなら座標だけを動かす。オフなら太さも一緒に拡大縮小する
+//   ・「消す」か Delete キー → 選んだ線を消す（delete 操作として記録する）
 //   ・ドラッグを離すたびに transform 操作として記録する（取り消せる・タイムラプスに残る）
 'use strict';
 window.TL = window.TL || {};
@@ -15,6 +17,9 @@ TL.Selection = class Selection {
     this.keepWidth = true;
     this.mask = null;       // 選んだ線を色付けして重ねるためのマスク
     this.ver = -1;
+    this.press = null;      // 押している間 { x, y, px, py, moved }。ほとんど動かさずに離したらクリックとみなす
+    this.hoverId = null;    // いまクリックしたら選ばれる線
+    this.lastPick = null;   // 最後にクリックで選んだ場所と時刻 { px, py, t }
   }
 
   get engine() { return this.view.engine; }
@@ -23,6 +28,7 @@ TL.Selection = class Selection {
 
   clear() {
     this.ids = [];
+    this.hoverId = null;
     this.prep = null;
     this.lasso = null;
     this._endDrag();
@@ -61,11 +67,7 @@ TL.Selection = class Selection {
     for (const id of e.order) {
       const L = e.layers.get(id);
       if (!L.visible) continue;
-      let start = 0;
-      for (let i = L.items.length - 1; i >= 0; i--) if (L.items[i].active && L.items[i].ev.type === 'layer-clear') { start = i + 1; break; }
-      for (let i = start; i < L.items.length; i++) {
-        const o = L.items[i];
-        if (!o.active || o.ev.type === 'layer-clear') continue;
+      for (const o of Selection.liveItems(L)) {
         const v = TL.Engine.shown(o);
         const b = Selection.geomBounds(v, 0);
         if (b[2] < pb[0] || b[0] > pb[2] || b[3] < pb[1] || b[1] > pb[3]) continue;
@@ -75,13 +77,157 @@ TL.Selection = class Selection {
         if (n && inside / n >= 0.5) ids.push(o.ev.id);
       }
     }
+    this._setIds(ids);
+    return ids.length;
+  }
+
+  _setIds(ids) {
     this.ids = ids;
-    this.ver = e.events.length;
+    this.ver = this.engine.events.length;
     this._buildMask();
     this.view.host.onSelection?.(this);
     // 枠が表示されてから、ドラッグ用の下ごしらえを済ませておく
     if (ids.length) setTimeout(() => { if (this.active && !this.drag) this._prepare(); }, 30);
-    return ids.length;
+  }
+
+  // レイヤーにいま見えている線（取り消し・削除・レイヤーの消去で消えたものを除く）。下から順
+  static liveItems(L) {
+    let start = 0;
+    for (let i = L.items.length - 1; i >= 0; i--) if (L.items[i].active && L.items[i].ev.type === 'layer-clear') { start = i + 1; break; }
+    return L.items.slice(start).filter((o) => o.active && o.ev.type !== 'layer-clear');
+  }
+
+  // ---- クリックで1本選ぶ ----
+  // 絵の座標 (x, y) の近くにある線を、選びたい順に返す。
+  //   ・画面で 8px 以内なら、少し外れていても拾う
+  //   ・近い線・細い線を先にする（太い線や塗りは、ほかの場所でもクリックできるため）。塗りつぶしは線のあと
+  //   ・消しゴムで消えたところは拾わない。上から塗られて見えないところは後回し
+  // firstOnly なら先頭の1本だけを返す（カーソルを動かすたびに呼ぶので軽くする）
+  candidates(x, y, firstOnly = false) {
+    const e = this.engine, s = this.view.view.s, tol = 8 / s;
+    const found = [], above = [];  // above = すぐ近くにある、下を隠す線。上から順に調べて積む
+    for (const id of [...e.order].reverse()) {
+      const L = e.layers.get(id);
+      if (!L.visible) continue;
+      const erasers = [];
+      for (const o of Selection.liveItems(L).reverse()) {
+        const v = TL.Engine.shown(o), b = Selection.cachedBounds(v);
+        if (x < b[0] - tol || x > b[2] + tol || y < b[1] - tol || y > b[3] + tol) continue;
+        const brush = TL.brushes.BRUSHES[v.brush];
+        const h = Selection.nearest(v, x, y);
+        if (!h || h.gap > tol) continue;
+        if (brush?.erase) { erasers.push(v); continue; }
+        // 線の内側を押したならその場所、外れていれば線の縁のいちばん近い場所が、見えているかを調べる
+        const k = h.gap > 0 ? (h.gap + Math.min(h.r, 0.5)) / (h.gap + h.r) : 0;
+        const q = [x + (h.x - x) * k, y + (h.y - y) * k];
+        if (!erasers.some((w) => Selection.covers(w, q))) found.push({ id: o.ev.id, q, above: above.length, score: v.poly ? 1000 : h.gap * s + h.r * s * 0.5 });
+        if (!brush?.soft && !brush?.grain && !v.tris && v.opacity >= 0.9 && L.opacity >= 0.9) above.push(v);
+      }
+    }
+    found.sort((a, b) => a.score - b.score); // 同点なら上にある線が先
+    const hidden = (f) => { for (let i = 0; i < f.above; i++) if (Selection.covers(above[i], f.q)) return true; return false; };
+    if (firstOnly) { const f = found.find((f) => !hidden(f)) || found[0]; return f ? [f.id] : []; }
+    const back = new Set(found.filter(hidden));
+    return [...found.filter((f) => !back.has(f)), ...back].map((f) => f.id);
+  }
+
+  static covers(v, [x, y]) { return Selection.nearest(v, x, y)?.gap === 0; }
+
+  static _bounds = new WeakMap(); // 線の記録は書き換えないので、外接矩形を覚えておける
+  static cachedBounds(v) {
+    let b = Selection._bounds.get(v);
+    if (!b) Selection._bounds.set(v, b = Selection.geomBounds(v));
+    return b;
+  }
+
+  // (x, y) からいちばん近い線の場所。{ x, y, r: そこでの太さの半分, gap: 線の縁までの距離（内側なら 0） }
+  static nearest(v, x, y) {
+    if (v.poly) return Selection.inFill(v, x, y) ? { x, y, r: 0, gap: 0 } : null;
+    const best = { d: Infinity, x: 0, y: 0, p: 1 };
+    const seg = (ax, ay, bx, by, pa, pb) => {
+      const dx = bx - ax, dy = by - ay, l = dx * dx + dy * dy;
+      const t = l ? Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / l)) : 0;
+      const qx = ax + dx * t, qy = ay + dy * t, d = (x - qx) * (x - qx) + (y - qy) * (y - qy); // 2乗のまま比べる
+      if (d < best.d) { best.d = d; best.x = qx; best.y = qy; best.p = pa + (pb - pa) * t; }
+    };
+    if (v.tris) {
+      const t = v.tris;
+      for (let i = 0; i + 5 < t.length; i += 6) {
+        const c = (a, b) => (t[i + b] - t[i + a]) * (y - t[i + a + 1]) - (t[i + b + 1] - t[i + a + 1]) * (x - t[i + a]);
+        const c1 = c(0, 2), c2 = c(2, 4), c3 = c(4, 0);
+        if ((c1 > 0 && c2 > 0 && c3 > 0) || (c1 < 0 && c2 < 0 && c3 < 0)) return { x, y, r: 2, gap: 0 };
+        seg(t[i], t[i + 1], t[i + 2], t[i + 3], 1, 1); seg(t[i + 2], t[i + 3], t[i + 4], t[i + 5], 1, 1); seg(t[i + 4], t[i + 5], t[i], t[i + 1], 1, 1);
+      }
+      return isFinite(best.d) ? { x: best.x, y: best.y, r: 2, gap: Math.sqrt(best.d) } : null;
+    }
+    const p = v.pts;
+    if (p.length < 4) return null;
+    if (p.length < 8) seg(p[0], p[1], p[0], p[1], p[2], p[2]);
+    // 点の間隔は細かいので、まずいちばん近い点を探し、その前後だけを線として正確に測る（間隔の広い所は必ず測る）
+    let near = 0, nd = Infinity;
+    for (let i = 0, n = p.length; i < n; i += 4) {
+      const dx = p[i] - x, dy = p[i + 1] - y, d = dx * dx + dy * dy;
+      if (d < nd) { nd = d; near = i; }
+    }
+    const link = (i) => { if (i >= 4 && i + 3 < p.length) seg(p[i - 4], p[i - 3], p[i], p[i + 1], p[i - 2], p[i + 2]); };
+    link(near); link(near + 4);
+    for (const i of Selection.longLinks(v)) link(i);
+    const brush = TL.brushes.BRUSHES[v.brush] || TL.brushes.BRUSHES.pen;
+    const r = TL.brushes.radius(brush, v.size, best.p) * (brush.soft ? Selection.SOFT_CORE : 1);
+    return { x: best.x, y: best.y, r, gap: Math.max(0, Math.sqrt(best.d) - r) };
+  }
+
+  // 点の間隔が広い（6px を超える）所の番号。速く引いた線や、まっすぐな線にある
+  static _long = new WeakMap();
+  static longLinks(v) {
+    let l = Selection._long.get(v);
+    if (!l) {
+      const p = v.pts; l = [];
+      for (let i = 4; i + 3 < p.length; i += 4) if (Math.hypot(p[i] - p[i - 4], p[i + 1] - p[i - 3]) > 6) l.push(i);
+      Selection._long.set(v, l);
+    }
+    return l;
+  }
+
+  static SOFT_CORE = 0.6; // ふんわりは縁が透明なので、見えている太さは設定のおよそ 6 割
+
+  // 塗りつぶしの表側（線の下へ広げた分を除く）の中か
+  static inFill(v, x, y) {
+    const p = v.poly;
+    let k = 2, inside = false;
+    for (let r = 0; r < v.front; r++) {
+      const n = v.rings[r];
+      for (let i = 0, j = n - 1; i < n; j = i++) {
+        const xi = p[k + i * 2], yi = p[k + i * 2 + 1], xj = p[k + j * 2], yj = p[k + j * 2 + 1];
+        if ((yi > y) !== (yj > y) && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) inside = !inside;
+      }
+      k += n * 2;
+    }
+    return inside;
+  }
+
+  _nearLastPick(px, py) { return !!this.lastPick && Math.hypot(px - this.lastPick.px, py - this.lastPick.py) < 6; }
+
+  _pickAt({ x, y, px, py }) {
+    const list = this.candidates(x, y), now = performance.now();
+    let i = 0;
+    // 同じ場所をもう一度クリックしたら、下に重なっている線に替える（ダブルクリックでは替えない）
+    if (this.ids.length === 1 && this._nearLastPick(px, py)) {
+      const at = list.indexOf(this.ids[0]);
+      if (at >= 0) i = now - this.lastPick.t > 400 ? (at + 1) % list.length : at;
+    }
+    this.hoverId = null;
+    if (!list.length) return false;
+    this.lastPick = { px, py, t: now };
+    if (this.ids.length !== 1 || this.ids[0] !== list[i]) this._setIds([list[i]]);
+    return true;
+  }
+
+  // ボタンを押さずにカーソルを動かしたとき：いまクリックしたら選ばれる線を覚えておき、色を付けて見せる
+  hover(x, y, px, py) {
+    const h = this.active ? this.hit(px, py) : null;
+    const id = (h && h !== 'move') || (this.active && this._nearLastPick(px, py)) ? null : this.candidates(x, y, true)[0] ?? null;
+    this.hoverId = this.ids.length === 1 && this.ids[0] === id ? null : id;
   }
 
   // 線の点（メッシュは三角形の重心）を順に渡す。max を超える分は等間隔に間引く
@@ -140,14 +286,30 @@ TL.Selection = class Selection {
     // 紙目や合成なしで形だけを塗る（軽い）
     const ctx = this.mask.getContext('2d');
     ctx.clearRect(0, 0, e.width, e.height);
-    ctx.fillStyle = '#2f7fa8';
-    for (const o of this.ops()) {
-      const v = TL.Engine.shown(o);
-      if (TL.brushes.BRUSHES[v.brush]?.erase) continue;
-      const sp = TL.brushes.strokePath(v);
-      if (sp) ctx.fill(sp.path, v.poly ? 'evenodd' : 'nonzero');
-    }
+    ctx.fillStyle = Selection.MARK;
+    for (const o of this.ops()) Selection.paintShape(ctx, TL.Engine.shown(o));
     this.prep = null;
+  }
+
+  static MARK = '#2ea8ee';      // 選んだ線に重ねる色。黒い線の上でもはっきり水色に見える明るさにする
+  static MARK_ALPHA = 0.65;
+
+  // 線の形を1色で塗る（色は ctx.fillStyle）。grow を渡すと、その分だけ外側へ太らせる
+  static paintShape(ctx, v, grow = 0) {
+    const brush = TL.brushes.BRUSHES[v.brush];
+    if (brush?.erase) return;
+    // ふんわりは輪郭の形を持たないので、見えている太さの線で代える。太らせるときも、線の道すじを太くなぞれば済む
+    if (brush?.soft || (grow && v.pts)) {
+      const p = v.pts;
+      ctx.beginPath(); ctx.moveTo(p[0], p[1]); ctx.lineTo(p[0] + 0.01, p[1]);
+      for (let i = 4; i < p.length; i += 4) ctx.lineTo(p[i], p[i + 1]);
+      ctx.lineCap = ctx.lineJoin = 'round';
+      ctx.lineWidth = v.size * (brush?.soft ? Selection.SOFT_CORE : 1) + grow * 2;
+      ctx.strokeStyle = ctx.fillStyle; ctx.stroke();
+      return;
+    }
+    const sp = TL.brushes.strokePath(v);
+    if (sp) ctx.fill(sp.path, v.poly ? 'evenodd' : 'nonzero');
   }
 
   // ---- 画面上の枠とつまみ ----
@@ -159,8 +321,9 @@ TL.Selection = class Selection {
     const tp = (x, y) => (m ? [m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]] : [x, y]);
     const [x0, y0] = tp(b[0], b[1]), [x1, y1] = tp(b[2], b[3]);
     const { s, x, y } = this.view.view;
-    const P = 6;
-    return [Math.min(x0, x1) * s + x - P, Math.min(y0, y1) * s + y - P, Math.max(x0, x1) * s + x + P, Math.max(y0, y1) * s + y + P];
+    // 小さな線では枠を広めに取り、つまみに埋もれずに中をつかめるようにする
+    const pad = (a, b) => Math.max(6, (48 - Math.abs(b - a) * s) / 2), X = pad(x0, x1), Y = pad(y0, y1);
+    return [Math.min(x0, x1) * s + x - X, Math.min(y0, y1) * s + y - Y, Math.max(x0, x1) * s + x + X, Math.max(y0, y1) * s + y + Y];
   }
 
   static HANDLES = ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'];
@@ -188,11 +351,13 @@ TL.Selection = class Selection {
 
   cursorAt(px, py) {
     const h = this.active ? this.hit(px, py) : null;
-    return h ? Selection.CURSORS[h] : 'crosshair';
+    return h ? Selection.CURSORS[h] : this.hoverId ? 'pointer' : 'crosshair';
   }
 
   // ---- ポインタ操作（x, y は絵の座標、px, py は画面座標） ----
   down(x, y, px, py) {
+    this.press = { x, y, px, py, moved: false };
+    this.hoverId = null;
     const h = this.active ? this.hit(px, py) : null;
     if (h) { this._startDrag(h, x, y); return; }
     if (this.active) this.clear();
@@ -201,6 +366,12 @@ TL.Selection = class Selection {
   }
 
   move(x, y, shift) {
+    const pr = this.press;
+    if (pr && !pr.moved) {
+      // クリックのつもりの小さなぶれでは動かさない
+      if (Math.hypot(x - pr.x, y - pr.y) * this.view.view.s < 4) return;
+      pr.moved = true;
+    }
     if (this.lasso) {
       const [lx, ly] = this.lasso.at(-1);
       if (Math.hypot(x - lx, y - ly) * this.view.view.s >= 2) this.lasso.push([x, y]);
@@ -212,12 +383,22 @@ TL.Selection = class Selection {
   }
 
   up() {
+    const pr = this.press;
+    this.press = null;
+    if (pr && !pr.moved) {
+      const kind = this.drag?.kind;
+      this.lasso = null;
+      this._endDrag();
+      if (!kind || kind === 'move') this._pickAt(pr);
+      this.view.redraw();
+      return;
+    }
     if (this.lasso) {
       const poly = this.lasso;
       this.lasso = null;
       if (poly.length >= 3) {
         const n = this._select(poly);
-        if (!n) this.view.host.notify('囲んだ中に線がありません。線をぐるっと囲んでください。');
+        if (!n) this.view.host.notify('囲んだ中に線がありません。線をクリックするか、ぐるっと囲んでください。');
       }
       this.view.redraw();
       return;
@@ -234,7 +415,17 @@ TL.Selection = class Selection {
     }
   }
 
+  // 選んだ線を消す。消しゴムの跡は残す（なくすと、ほかの線の消したはずの部分が出てきてしまう）
+  remove() {
+    if (!this.active || this.busy) return false;
+    const targets = this.ops().filter((o) => !TL.brushes.BRUSHES[o.ev.brush]?.erase).map((o) => o.ev.id);
+    this.clear();
+    if (targets.length) this.view.host.commit({ type: 'delete', id: TL.uid(), t: Date.now(), targets });
+    return true;
+  }
+
   cancel() {
+    this.press = null;
     if (this.lasso) { this.lasso = null; this.view.redraw(); return true; }
     if (this.drag) { this._endDrag(); this.view.redraw(); return true; }
     if (this.active) { this.clear(); return true; }
@@ -289,11 +480,13 @@ TL.Selection = class Selection {
   _matrix(x, y, shift) {
     const { kind, sx, sy, box } = this.drag;
     if (kind === 'move') return [1, 0, 0, 1, x - sx, y - sy];
+    // つまみは線の端より少し外にあるので、その分を引く（引かないと、つかんだ瞬間に大きさが飛ぶ）
     // 反対側の辺・角を固定して伸び縮みさせる
     const ax = kind.includes('w') ? box[2] : kind.includes('e') ? box[0] : (box[0] + box[2]) / 2;
     const ay = kind.includes('n') ? box[3] : kind.includes('s') ? box[1] : (box[1] + box[3]) / 2;
     const hx = kind.includes('w') ? box[0] : kind.includes('e') ? box[2] : ax;
     const hy = kind.includes('n') ? box[1] : kind.includes('s') ? box[3] : ay;
+    x -= sx - hx; y -= sy - hy;
     const MIN = 0.05;
     let kx = 1, ky = 1;
     if (hx !== ax) kx = Math.max(MIN, (x - ax) / (hx - ax));
@@ -334,10 +527,18 @@ TL.Selection = class Selection {
   // ---- 表示（CanvasView._draw から呼ぶ） ----
   // 絵の座標系で：選んだ線の色付け
   drawInDoc(ctx) {
+    const hov = !this.busy && this.hoverId && this.engine.ops.get(this.hoverId);
+    if (hov?.active && this._layerShown(hov.ev.layer)) {
+      ctx.save();
+      ctx.beginPath(); ctx.rect(0, 0, this.engine.width, this.engine.height); ctx.clip();
+      ctx.globalAlpha = Selection.MARK_ALPHA; ctx.fillStyle = Selection.MARK;
+      Selection.paintShape(ctx, TL.Engine.shown(hov), 3 / this.view.view.s); // 細い線でも気づけるよう、画面で 3px ずつ太らせる
+      ctx.restore();
+    }
     if (!this.active || !this.mask) return;
     ctx.save();
     if (this.drag) { const m = this.drag.m; ctx.transform(m[0], m[1], m[2], m[3], m[4], m[5]); }
-    ctx.globalAlpha = 0.45;
+    ctx.globalAlpha = Selection.MARK_ALPHA;
     ctx.drawImage(this.mask, 0, 0);
     ctx.restore();
   }

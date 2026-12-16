@@ -41,7 +41,7 @@ TL.CanvasView = class CanvasView {
     this.preview = TL.makeCanvas(engine.width, engine.height, true); // 紙目適用済み
     this.work = TL.makeCanvas(engine.width, engine.height);    // 消しゴム用のレイヤー作業コピー
     this.tail = TL.makeCanvas(engine.width, engine.height, true);    // 抜きのかかる末尾（毎フレーム描き直す）
-    this.sel.ids = []; this.sel.lasso = null; this.sel.drag = null; this.overrides = null; this.sel.ver = -1;
+    this.sel.ids = []; this.sel.lasso = null; this.sel.drag = null; this.sel.press = null; this.sel.hoverId = null; this.sel.lastPick = null; this.overrides = null; this.sel.ver = -1;
     this.fit();
   }
 
@@ -138,7 +138,7 @@ TL.CanvasView = class CanvasView {
     c.addEventListener('pointercancel', (e) => this._up(e, true));
     c.addEventListener('pointerleave', () => {
       if (this.stroke?.byKey) this._endKeyStroke();
-      this.hover = null; this.redraw();
+      this.hover = null; this.sel.hoverId = null; this.redraw();
     });
     c.addEventListener('wheel', (e) => {
       e.preventDefault();
@@ -224,6 +224,7 @@ TL.CanvasView = class CanvasView {
     if (this.host.tool().id === 'fill' && !this.spaceDown) this.canvas.style.cursor = 'crosshair';
     if (this.host.tool().id === 'select' && !this.spaceDown) {
       const r = this.canvas.getBoundingClientRect();
+      if (this.hover) this.sel.hover(...this.hover, e.clientX - r.left, e.clientY - r.top);
       this.canvas.style.cursor = this.sel.cursorAt(e.clientX - r.left, e.clientY - r.top);
     }
     if (this.stroke && this.stroke.id === e.pointerId) {

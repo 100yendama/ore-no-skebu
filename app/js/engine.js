@@ -14,6 +14,7 @@
 //                 選んだ線の座標を x' = a x + c y + e, y' = b x + d y + f で動かす。
 //                 keepWidth なら線の太さはそのまま、そうでなければ太さも面積比の平方根で拡大縮小する。
 //                 元の線の記録は書き換えず、有効な transform を順に掛けた「見た目」（op.view）を描く。
+//   delete       { id, targets: [stroke/mesh/fill id] }   選んだ線を消す。元の線の記録は残る
 //   undo         { target }
 //   redo         { target }
 'use strict';
@@ -118,6 +119,7 @@ TL.Engine = class Engine {
         return { layers: [ev.layer] };
       }
       case 'transform': return this._retransform(ev);
+      case 'delete': return this._setTargets(ev, false);
       case 'layer-add': {
         const at = Math.max(0, Math.min(this.order.length, ev.index ?? this.order.length));
         this.order.splice(at, 0, ev.layer);
@@ -154,6 +156,7 @@ TL.Engine = class Engine {
         return { layers: [ev.layer] };
       }
       case 'transform': return this._retransform(ev);
+      case 'delete': return this._setTargets(ev, true);
       case 'layer-add': {
         const i = this.order.indexOf(ev.layer);
         if (i >= 0) this.order.splice(i, 1);
@@ -170,6 +173,19 @@ TL.Engine = class Engine {
       }
     }
     return {};
+  }
+
+  // 対象の線を消す・戻す。取り消しは必ず後の操作から順に戻るので、有効・無効を切り替えるだけで矛盾しない
+  _setTargets(ev, active) {
+    const layers = new Set();
+    for (const tid of ev.targets) {
+      const t = this.ops.get(tid);
+      if (!t) continue;
+      t.active = active;
+      layers.add(t.ev.layer);
+    }
+    if (this.render) for (const id of layers) { const L = this.layers.get(id); if (L) this.rerender(L); }
+    return { layers: [...layers] };
   }
 
   // transform の有効・無効が変わったので、対象の線の見た目を作り直して再描画する

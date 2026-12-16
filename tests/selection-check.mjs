@@ -1,4 +1,4 @@
-// 範囲選択の確認：囲んで選ぶ → 太さを保って縮める → 太さごと拡大 → 移動 → 取り消し → 再読み込み → タイムラプス
+// 範囲選択の確認：囲んで選ぶ → 太さを保って縮める → 太さごと拡大 → 移動 → 取り消し → 再読み込み → タイムラプス → 消す
 import { chromium } from 'playwright-core';
 import { pathToFileURL } from 'node:url';
 const browser = await chromium.launch({ executablePath: '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', headless: true });
@@ -41,7 +41,9 @@ const stat = (name = null, cmp = null) => page.evaluate(([name, cmp]) => {
   const W = c.width, H = c.height, half = Math.floor(W * 0.62);
   for (let y = 0; y < H; y++) for (let x = 0; x < half; x++) if (d[(y * W + x) * 4 + 3] > 128) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
   const cy = Math.round((y0 + y1) / 2);
-  let run = 0; for (let x = x1; x >= 0 && d[(cy * W + x) * 4 + 3] > 128; x--) run++;
+  // 縁の半透明の画素がちょうど境目の値になることがあるので、はっきり塗られた所から数え始める
+  let xs = x1; while (xs > x1 - 4 && d[(cy * W + xs) * 4 + 3] <= 128) xs--;
+  let run = 0; for (let x = xs; x >= 0 && d[(cy * W + x) * 4 + 3] > 128; x--) run++;
   const snaps = (window.__snaps ||= {});
   if (name) snaps[name] = d.slice();
   let diff = null;
@@ -135,6 +137,54 @@ const tlr = await page.evaluate(() => {
 });
 check('タイムラプス（全部）の最後が今の絵と同じ', tlr.all === 0, `差 ${tlr.all}`);
 check('タイムラプス（完成図だけ）の最後も同じ・移動は最初から反映', tlr.fin === 0 && !tlr.finHasTransform, `差 ${tlr.fin}`);
+
+// 8) 選んだ線を消す
+const last = () => page.evaluate(() => TL.app.editor.engine.events.at(-1));
+const nSel = () => page.evaluate(() => TL.app.editor.view.sel.ids.length);
+const lassoFace = () => drag(circle(500, 480, 260, 0, Math.PI * 2, 60));
+// 顔の一部を消しゴムで消しておく（消しゴムの跡が残るかを見るため。離れた線も少し消す）
+await page.keyboard.press('e');
+await drag([[1030, 420], [1060, 420]]);
+await page.keyboard.press('s');
+await stat('before');
+await lassoFace();
+check('消す前に3本選べている', await nSel() === 3, `${await nSel()} 本`);
+await page.waitForTimeout(80);
+await page.screenshot({ path: 'out/e2e/selection-delete.png' });
+await page.click('#sel-remove'); await page.waitForTimeout(80);
+let dv = await last();
+const gone = await stat('gone');
+check('「消す」で選んだ線だけ消える', dv.type === 'delete' && dv.targets.length === 3 && gone.w < 0, `box ${gone.box}`);
+check('消したら選択と操作バーがなくなる', await nSel() === 0 && await page.$eval('#sel-bar', (e) => e.hidden));
+await page.keyboard.press('Meta+z'); await page.waitForTimeout(80);
+check('取り消すと戻る', (await stat(null, 'before')).diff === 0);
+await page.keyboard.press('Meta+Shift+z'); await page.waitForTimeout(80);
+check('やり直すとまた消える', (await stat(null, 'gone')).diff === 0);
+await page.keyboard.press('Meta+z'); await page.waitForTimeout(80);
+for (const key of ['Delete', 'Backspace']) {
+  await lassoFace(); await page.keyboard.press(key); await page.waitForTimeout(80);
+  check(`${key} キーでも消える`, (await stat(null, 'gone')).diff === 0);
+  await page.keyboard.press('Meta+z'); await page.waitForTimeout(80);
+}
+const nEv = await page.evaluate(() => TL.app.editor.engine.events.length);
+await page.keyboard.press('Delete');
+check('何も選んでいなければ Delete は何もしない', nEv === await page.evaluate(() => TL.app.editor.engine.events.length));
+// 消しゴムの跡だけを囲んで消しても、消した部分は戻らない
+await drag(circle(1045, 420, 45, 0, Math.PI * 2, 40));
+const eraserSel = await nSel();
+await page.keyboard.press('Delete'); await page.waitForTimeout(80);
+check('消しゴムの跡は消えない（消した部分が出てこない）', eraserSel === 1 && (await stat(null, 'before')).diff === 0, `選択 ${eraserSel}`);
+await lassoFace(); await page.keyboard.press('Delete'); await page.waitForTimeout(700);
+await page.reload();
+await page.waitForSelector('#editor:not([hidden])'); await page.waitForTimeout(500);
+const tld = await page.evaluate(() => {
+  const ed = TL.app.editor, ev = ed.engine.events, id = ed.active, px = (en) => en.layers.get(id).canvas.getContext('2d').getImageData(0, 0, en.width, en.height).data;
+  const b = px(ed.engine);
+  const run = (mode) => { const tl = TL.timelapse.build(ev, { mode }), r = new TL.timelapse.Renderer(tl); r.seek(tl.total); const a = px(r.engine); let n = 0; for (let i = 3; i < a.length; i += 4) if (Math.abs(a[i] - b[i]) > 2) n++; return n; };
+  let ink = 0; for (let i = 3; i < b.length; i += 4) if (b[i]) ink++;
+  return { all: run('all'), fin: run('final'), ink, targets: ev.filter((e) => e.type === 'delete').length };
+});
+check('消したあと再読み込みしても、タイムラプスの最後と今の絵が同じ', tld.all === 0 && tld.fin === 0 && tld.ink > 0, JSON.stringify(tld));
 await page.click('#btn-timelapse'); await page.waitForTimeout(600);
 await page.screenshot({ path: 'out/e2e/selection-timelapse.png' });
 check('コンソールエラーなし', errors.length === 0, errors.join(' | '));
