@@ -89,6 +89,9 @@ TL.Selection = class Selection {
     if (v.tris) {
       const t = v.tris, n = Math.floor(t.length / 6), step = Math.max(1, Math.floor(n / max));
       for (let k = 0; k < n; k += step) { const i = k * 6; fn((t[i] + t[i + 2] + t[i + 4]) / 3, (t[i + 1] + t[i + 3] + t[i + 5]) / 3); }
+    } else if (v.poly) {
+      const p = v.poly, n = p.length / 2, step = Math.max(1, Math.floor(n / max));
+      for (let k = 0; k < n; k += step) fn(p[k * 2], p[k * 2 + 1]);
     } else {
       const p = v.pts, n = p.length / 4, step = Math.max(1, Math.floor(n / max));
       for (let k = 0; k < n; k += step) fn(p[k * 4], p[k * 4 + 1]);
@@ -107,12 +110,12 @@ TL.Selection = class Selection {
   // 線の外接矩形（太さの半分 + pad を含む）
   static geomBounds(v, pad = 0) {
     const b = [Infinity, Infinity, -Infinity, -Infinity];
-    const src = v.tris || v.pts, stride = v.tris ? 2 : 4;
+    const src = v.tris || v.poly || v.pts, stride = v.pts ? 4 : 2;
     for (let i = 0; i < src.length; i += stride) {
       if (src[i] < b[0]) b[0] = src[i]; if (src[i + 1] < b[1]) b[1] = src[i + 1];
       if (src[i] > b[2]) b[2] = src[i]; if (src[i + 1] > b[3]) b[3] = src[i + 1];
     }
-    const r = (v.tris ? 0 : (v.size || 0) / 2) + pad;
+    const r = (v.pts ? (v.size || 0) / 2 : 0) + pad;
     return [b[0] - r, b[1] - r, b[2] + r, b[3] + r];
   }
 
@@ -142,7 +145,7 @@ TL.Selection = class Selection {
       const v = TL.Engine.shown(o);
       if (TL.brushes.BRUSHES[v.brush]?.erase) continue;
       const sp = TL.brushes.strokePath(v);
-      if (sp) ctx.fill(sp.path);
+      if (sp) ctx.fill(sp.path, v.poly ? 'evenodd' : 'nonzero');
     }
     this.prep = null;
   }

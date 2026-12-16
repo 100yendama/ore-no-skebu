@@ -37,7 +37,7 @@ TL.timelapse = (() => {
       const gap = prevEnd == null ? 0 : ev.t - prevEnd;
       if (prevEnd == null || gap > SESSION_GAP) sessions.push({ start: tau + (prevEnd == null ? 0 : Math.min(gap, gapCap)), real: ev.t });
       tau += Math.max(0, Math.min(gap, gapCap));
-      const dur = ev.type === 'stroke' || ev.type === 'mesh' ? TL.brushes.duration(ev) : 0;
+      const dur = TL.isMark(ev) ? TL.brushes.duration(ev) : 0;
       items.push({ ev, start: tau, dur, alive: !ev.id || alive.has(ev.id) });
       tau += dur;
       prevEnd = (ev.t || 0) + dur;
@@ -49,7 +49,7 @@ TL.timelapse = (() => {
   function contentRect(timeline, width, height, padRatio = 0.05) {
     let b = [Infinity, Infinity, -Infinity, -Infinity];
     for (const ev of [...timeline.items.map((it) => it.ev), ...(timeline.moved || [])]) {
-      if (ev.type !== 'stroke' && ev.type !== 'mesh') continue;
+      if (!TL.isMark(ev)) continue;
       const s = TL.brushes.strokeBounds(ev);
       if (!s) continue;
       b = [Math.min(b[0], s[0]), Math.min(b[1], s[1]), Math.max(b[2], s[2]), Math.max(b[3], s[3])];
@@ -87,13 +87,23 @@ TL.timelapse = (() => {
       const cur = items[this.idx];
       if (this.idx === 0 && cur && cur.ev.type === 'init') { this.engine.apply(cur.ev); this.idx++; }
       const it = items[this.idx];
-      if (it && (it.ev.type === 'stroke' || it.ev.type === 'mesh') && it.start <= T && this.engine.width) {
+      if (it && TL.isMark(it.ev) && it.start <= T && this.engine.width) {
         this._preparePending(it.ev, TL.brushes.progress(it.ev, T - it.start));
       }
     }
     _preparePending(ev, upto) {
       const e = this.engine;
       if (!this.pcanvas) { this.pcanvas = TL.makeCanvas(e.width, e.height); this.work = TL.makeCanvas(e.width, e.height); }
+      if (ev.poly) { // 塗りつぶしは線の下にも敷くので、レイヤーの写しに描いて見せる
+        const L = e.layers.get(ev.layer), w = this.work.getContext('2d');
+        if (!L) return;
+        w.globalCompositeOperation = 'copy';
+        w.drawImage(L.canvas, 0, 0);
+        w.globalCompositeOperation = 'source-over';
+        TL.brushes.drawStroke(this.work, e.scratch, ev, upto);
+        this.pending = { layerId: L.id, work: this.work };
+        return;
+      }
       const pctx = this.pcanvas.getContext('2d');
       if (this.lastBox) pctx.clearRect(...this.lastBox);
       const box = TL.brushes.buildStroke(this.pcanvas, ev, upto);
@@ -245,7 +255,7 @@ TL.timelapse = (() => {
 
     for (const it of timeline.items) {
       const ev = it.ev;
-      if (ev.type === 'stroke' || ev.type === 'mesh') {
+      if (TL.isMark(ev)) {
         const x = X(it.start), w = Math.max(1, X(it.start + it.dur) - x);
         const erase = TL.brushes.BRUSHES[ev.brush]?.erase;
         if (erase) {

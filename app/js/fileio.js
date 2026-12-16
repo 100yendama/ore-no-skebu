@@ -16,14 +16,14 @@ TL.fileio = (() => {
 
   function encodeEvent(ev) {
     const o = { ...ev };
-    for (const k of ['pts', 'tris']) {
+    for (const k of ['pts', 'tris', 'poly']) {
       if (o[k] instanceof Float32Array) o[k] = { f32: b64FromBytes(new Uint8Array(o[k].buffer, o[k].byteOffset, o[k].byteLength)) };
     }
     return o;
   }
   function decodeEvent(o) {
     const ev = { ...o };
-    for (const k of ['pts', 'tris']) {
+    for (const k of ['pts', 'tris', 'poly']) {
       if (ev[k] && ev[k].f32 !== undefined) {
         const b = bytesFromB64(ev[k].f32);
         ev[k] = new Float32Array(b.buffer, b.byteOffset, b.byteLength / 4);

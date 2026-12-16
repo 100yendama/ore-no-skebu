@@ -206,7 +206,8 @@ TL.brushes = (() => {
   // 線全体のパスは線ごとに覚えておく（Path2D を作るのは重い。線の記録は書き換えないので使い回せる）
   const pathCache = new WeakMap();
   function strokePath(stroke, upto) {
-    const n = stroke.tris ? stroke.tris.length / 6 : stroke.pts.length / 4;
+    if (stroke.poly) upto = null; // 塗りつぶしの途中は drawFill が丸く切り抜いて見せる
+    const n = stroke.tris ? stroke.tris.length / 6 : stroke.poly ? 1 : stroke.pts.length / 4;
     if (upto == null || upto >= n) {
       let c = pathCache.get(stroke);
       if (c === undefined) { c = makePath(stroke); pathCache.set(stroke, c); }
@@ -215,7 +216,52 @@ TL.brushes = (() => {
     return makePath(stroke, upto);
   }
 
+  // 塗りつぶしの形。path = 塗る範囲、back = 線の下へ少し広げた範囲
+  function fillPath(ev) {
+    const p = ev.poly, path = new Path2D(), back = new Path2D();
+    const b = [Infinity, Infinity, -Infinity, -Infinity];
+    let k = 2;
+    ev.rings.forEach((len, r) => {
+      const out = r < ev.front ? path : back;
+      for (let i = 0; i < len; i++, k += 2) {
+        if (i) out.lineTo(p[k], p[k + 1]); else out.moveTo(p[k], p[k + 1]);
+        b[0] = Math.min(b[0], p[k]); b[1] = Math.min(b[1], p[k + 1]); b[2] = Math.max(b[2], p[k]); b[3] = Math.max(b[3], p[k + 1]);
+      }
+      out.closePath();
+    });
+    return isFinite(b[0]) ? { path, back, bbox: b } : null;
+  }
+
+  // 塗りつぶしを描く。upto（0〜1）を渡すと、押した場所から広がっていく途中の形になる
+  function drawFill(target, scratch, ev, upto = 1) {
+    const sp = strokePath(ev), box = sp && clampBox(sp.bbox, target.width, target.height);
+    if (!box) return null;
+    const s = scratch.getContext('2d'), ctx = target.getContext('2d'), [x, y, w, h] = box;
+    ctx.save();
+    ctx.globalAlpha = ev.opacity;
+    if (upto < 1) {
+      const [px, py] = ev.poly, R = Math.max(...[[x, y], [x + w, y], [x, y + h], [x + w, y + h]].map(([a, b]) => Math.hypot(a - px, b - py)));
+      ctx.beginPath(); ctx.arc(px, py, R * upto, 0, Math.PI * 2); ctx.clip();
+    }
+    // 1. 線の下へ広げた部分を、いまある線の下に敷く（半透明のときは表側と二重にならないよう抜いておく）
+    s.save();
+    s.clearRect(x, y, w, h);
+    s.fillStyle = ev.color;
+    s.fill(sp.back, 'evenodd');
+    if (ev.opacity < 1) { s.globalCompositeOperation = 'destination-out'; s.fill(sp.path, 'evenodd'); }
+    s.restore();
+    ctx.globalCompositeOperation = 'destination-over';
+    ctx.drawImage(scratch, x, y, w, h, x, y, w, h);
+    // 2. 塗る範囲そのもの（すでに色があれば塗り替える）
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.fillStyle = ev.color;
+    ctx.fill(sp.path, 'evenodd');
+    ctx.restore();
+    return box;
+  }
+
   function makePath(stroke, upto) {
+    if (stroke.poly) return fillPath(stroke);
     if (stroke.tris) {
       const m = meshPath(stroke, upto);
       return m.n < 1 ? null : { path: m.path, bbox: m.bbox };
@@ -268,6 +314,7 @@ TL.brushes = (() => {
   }
 
   function drawStroke(target, scratch, stroke, upto) {
+    if (stroke.poly) return drawFill(target, scratch, stroke, upto);
     const box = buildStroke(scratch, stroke, upto);
     if (box) composite(target, scratch, stroke, box);
     return box;
@@ -276,6 +323,7 @@ TL.brushes = (() => {
   function strokeBounds(stroke) {
     const brush = BRUSHES[stroke.brush] || BRUSHES.pen;
     if (stroke.tris) return meshPath(stroke).bbox;
+    if (stroke.poly) return strokePath(stroke)?.bbox || null;
     const p = stroke.pts, r = stroke.size / 2 + 2;
     let b = [Infinity, Infinity, -Infinity, -Infinity];
     for (let i = 0; i < p.length; i += 4) {
@@ -287,6 +335,7 @@ TL.brushes = (() => {
 
   // 経過時間 ms から「どこまで描くか」（点の数 / 三角形の数）を返す
   function progress(stroke, elapsed) {
+    if (stroke.poly) return Math.max(0.02, Math.min(1, elapsed / (stroke.dur || 1)));
     if (stroke.tris) {
       const n = stroke.tris.length / 6, dur = stroke.dur || 0;
       return dur <= 0 ? n : Math.max(1, Math.ceil(n * Math.min(1, elapsed / dur)));
@@ -298,7 +347,7 @@ TL.brushes = (() => {
   }
 
   function duration(stroke) {
-    if (stroke.tris) return stroke.dur || 0;
+    if (stroke.tris || stroke.poly) return stroke.dur || 0;
     const p = stroke.pts;
     return p.length >= 4 ? p[p.length - 1] : 0;
   }

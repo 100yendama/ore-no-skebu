@@ -22,11 +22,13 @@ TL.CanvasView = class CanvasView {
     this.sel = new TL.Selection(this);
     this.overrides = null;  // 範囲選択のドラッグ中に、レイヤーの代わりに表示するキャンバス
     this.selPointer = null;
+    this.fill = null;       // 塗りつぶしで押している間 { id, layer, f, x0, gap0, gap, ev, stale }
 
     new ResizeObserver(() => this.resize()).observe(container);
     this._bind();
     const loop = () => {
       if (this.stroke?.tailStale) this._flushLive();
+      if (this.fill?.stale) this._renderFill();
       if (this.needsDraw) { this.needsDraw = false; this._draw(); }
       requestAnimationFrame(loop);
     };
@@ -115,10 +117,12 @@ TL.CanvasView = class CanvasView {
     }
     ctx.setTransform(d, 0, 0, d, 0, 0);
     this.sel.drawOnScreen(ctx);
+    if (this.fill) this._drawFillGuide(ctx);
     this.host.placeSelectionBar?.(this.sel.active && !this.sel.drag ? this.sel.screenBox() : null);
   }
 
   _pending() {
+    if (this.fill) return { layerId: this.fill.layer, work: this.work };
     const st = this.stroke;
     if (!st || !st.started) return null;
     if (st.erase) return { layerId: st.layer, work: this.work };
@@ -181,6 +185,7 @@ TL.CanvasView = class CanvasView {
       this.touches.set(e.pointerId, [e.clientX, e.clientY]);
       if (this.touches.size === 2) {
         if (this.stroke) this._cancelStroke();
+        this.cancelFill();
         this._startPinch();
         return;
       }
@@ -197,6 +202,7 @@ TL.CanvasView = class CanvasView {
       this.sel.down(x, y, e.clientX - r.left, e.clientY - r.top);
       return;
     }
+    if (this.host.tool().id === 'fill') { this._startFill(e, x, y); return; }
     this._startStroke(e, x, y);
   }
 
@@ -213,7 +219,9 @@ TL.CanvasView = class CanvasView {
     }
     this.hover = e.pointerType === 'touch' ? null : this.toDoc(e.clientX, e.clientY);
     this.lastPtr = { pointerId: e.pointerId, pointerType: e.pointerType, clientX: e.clientX, clientY: e.clientY };
+    if (this.fill?.id === e.pointerId) { this._dragFill(e); return; }
     if (this.selPointer === e.pointerId) { this.sel.move(...this.hover || this.toDoc(e.clientX, e.clientY), e.shiftKey); return; }
+    if (this.host.tool().id === 'fill' && !this.spaceDown) this.canvas.style.cursor = 'crosshair';
     if (this.host.tool().id === 'select' && !this.spaceDown) {
       const r = this.canvas.getBoundingClientRect();
       this.canvas.style.cursor = this.sel.cursorAt(e.clientX - r.left, e.clientY - r.top);
@@ -235,6 +243,7 @@ TL.CanvasView = class CanvasView {
       if (this.pinch && this.touches.size < 2) { this.pinch = null; return; }
     }
     if (this.pan && this.pan.id === e.pointerId) { this.pan = null; this.canvas.style.cursor = this.spaceDown ? 'grab' : ''; return; }
+    if (this.fill?.id === e.pointerId) { if (cancelled) this.cancelFill(); else this._endFill(); return; }
     if (this.selPointer === e.pointerId) {
       this.selPointer = null;
       if (cancelled) this.sel.cancel(); else this.sel.up();
@@ -285,6 +294,74 @@ TL.CanvasView = class CanvasView {
     this.engine.composite(ctx);
     const [r, g, b] = ctx.getImageData(0, 0, 1, 1).data;
     this.host.pickColor('#' + [r, g, b].map((v) => v.toString(16).padStart(2, '0')).join(''));
+  }
+
+  // ---- 塗りつぶし ----
+  // 押すと、外へ漏れない大きさを自動で選んで塗った姿を見せる。押したまま左右に動かすと、閉じているとみなすすき間の大きさが変わる。離すと決まる
+  _startFill(e, x, y) {
+    const layer = this.host.activeLayer();
+    if (!layer || x < 0 || y < 0 || x >= this.engine.width || y >= this.engine.height) return;
+    if (!layer.visible) { this.host.notify('非表示のレイヤーには塗れません。目のアイコンで表示してから塗ってください。'); return; }
+    this.canvas.setPointerCapture(e.pointerId);
+    const f = new TL.Fill(this.engine, layer.id, x, y), tool = this.host.tool();
+    this.fill = { id: e.pointerId, layer: layer.id, f, x0: e.clientX, cx: e.clientX, cy: e.clientY, gap: f.autoGap, gap0: f.autoGap, color: tool.color, opacity: tool.opacity, ev: null, stale: true };
+    this._renderFill();
+  }
+
+  _dragFill(e) {
+    const F = this.fill;
+    F.cx = e.clientX; F.cy = e.clientY;
+    const dx = e.clientX - F.x0, move = Math.sign(dx) * Math.max(0, Math.abs(dx) - 4); // 押したときの手の揺れでは変えない
+    const gap = F.f.clampGap(F.gap0 + move / this.view.s);
+    if (Math.abs(gap - F.gap) >= 0.5 || (gap !== F.gap && (gap === 0 || gap === F.gap0))) { F.gap = gap; F.stale = true; }
+    this.redraw();
+  }
+
+  _renderFill() {
+    const F = this.fill, w = this.work.getContext('2d');
+    F.stale = false;
+    F.ev = {
+      type: 'fill', id: TL.uid(), t: Date.now(), layer: F.layer, color: F.color, opacity: F.opacity,
+      ...F.f.shape(F.gap), dur: TL.Fill.DUR,
+    };
+    w.globalCompositeOperation = 'copy';
+    w.drawImage(this.engine.layers.get(F.layer).canvas, 0, 0);
+    w.globalCompositeOperation = 'source-over';
+    TL.brushes.drawStroke(this.work, this.engine.scratch, F.ev);
+    this.redraw();
+  }
+
+  _endFill() {
+    const F = this.fill;
+    if (F.stale) this._renderFill();
+    this.fill = null;
+    if (F.ev.front) this.host.commit(F.ev);
+    this.redraw();
+  }
+
+  cancelFill() {
+    if (!this.fill) return false;
+    this.fill = null;
+    this.redraw();
+    return true;
+  }
+
+  // いま閉じているとみなすすき間の大きさを、カーソルの位置に実物大の丸で見せる
+  _drawFillGuide(ctx) {
+    const F = this.fill, b = this.canvas.getBoundingClientRect(), x = F.cx - b.left, y = F.cy - b.top, r = (F.gap * this.view.s) / 2;
+    if (r >= 1) {
+      ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2);
+      ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(255,255,255,0.9)'; ctx.stroke();
+      ctx.lineWidth = 1.5; ctx.strokeStyle = '#2f7fa8'; ctx.stroke();
+    }
+    const text = r >= 1 ? '丸より小さいすき間は閉じる' : 'すき間は閉じない';
+    ctx.font = '12px system-ui, sans-serif'; ctx.textBaseline = 'middle';
+    const tw = ctx.measureText(text).width, bx = Math.max(6, Math.min(this.cw - tw - 22, x - tw / 2 - 8));
+    let by = y - r - 34;
+    if (by < 6) by = y + r + 14;
+    ctx.fillStyle = 'rgba(34,38,42,0.85)';
+    ctx.beginPath(); ctx.roundRect(bx, by, tw + 16, 22, 4); ctx.fill();
+    ctx.fillStyle = '#fff'; ctx.fillText(text, bx + 8, by + 11.5);
   }
 
   // ---- ストローク ----

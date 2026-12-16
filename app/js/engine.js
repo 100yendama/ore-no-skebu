@@ -4,6 +4,7 @@
 //   init         { width, height, bg, layer: {id, name} }
 //   stroke       { id, layer, brush, color, size, opacity, pts: Float32Array[x,y,pressure,dt]... }
 //   mesh         { id, layer, brush, color, opacity, tris: Float32Array[x,y]*3..., dur }  ※取り込み用
+//   fill         { id, layer, color, opacity, poly: Float32Array[x,y]..., rings, front, dur }  ※塗りつぶし。形は fill.js
 //   layer-add    { id, layer, name, index }
 //   layer-delete { id, layer }
 //   layer-move   { id, layer, to }
@@ -19,6 +20,9 @@
 window.TL = window.TL || {};
 
 TL.uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+
+// 絵に跡を残す操作（線・取り込んだ線・塗りつぶし）か
+TL.isMark = (ev) => ev.type === 'stroke' || ev.type === 'mesh' || ev.type === 'fill';
 
 TL.Engine = class Engine {
   constructor({ render = true } = {}) {
@@ -80,7 +84,7 @@ TL.Engine = class Engine {
         this.ops.set(ev.id, op);
         if (ev.type === 'layer-add') this._newLayer(ev.layer, ev.name);
         const L = this.layers.get(ev.layer);
-        if (L && (ev.type === 'stroke' || ev.type === 'mesh' || ev.type === 'layer-clear')) L.items.push(op);
+        if (L && (TL.isMark(ev) || ev.type === 'layer-clear')) L.items.push(op);
         if (ev.type === 'layer-delete' || ev.type === 'layer-move') op.from = this.order.indexOf(ev.layer);
         if (ev.type === 'transform') for (const tid of ev.targets) { const t = this.ops.get(tid); if (t) (t.xforms ||= []).push(op); }
         this.undoStack.push(ev.id);
@@ -95,7 +99,8 @@ TL.Engine = class Engine {
     op.active = true;
     switch (ev.type) {
       case 'stroke':
-      case 'mesh': {
+      case 'mesh':
+      case 'fill': {
         const L = this.layers.get(ev.layer);
         if (!L) return {};
         // 自分より後ろに有効な項目がなければ追記描画、あれば全再描画
@@ -142,6 +147,7 @@ TL.Engine = class Engine {
     switch (ev.type) {
       case 'stroke':
       case 'mesh':
+      case 'fill':
       case 'layer-clear': {
         const L = this.layers.get(ev.layer);
         if (L && this.render) this.rerender(L);
@@ -188,7 +194,7 @@ TL.Engine = class Engine {
 
   static transformed(ev, xevs) {
     const v = { ...ev };
-    const src = ev.tris || ev.pts, stride = ev.tris ? 2 : 4;
+    const src = ev.tris || ev.poly || ev.pts, stride = ev.pts ? 4 : 2;
     const out = new Float32Array(src);
     let wk = 1, lk = 1;
     for (const x of xevs) {
@@ -202,7 +208,7 @@ TL.Engine = class Engine {
       lk *= k;
       if (!x.keepWidth) wk *= k;
     }
-    if (ev.tris) v.tris = out; else v.pts = out;
+    if (ev.tris) v.tris = out; else if (ev.poly) v.poly = out; else v.pts = out;
     if (ev.size != null) v.size = ev.size * wk;
     if (ev.taper) v.taper = ev.taper.map((l) => l * lk); // 入り・抜きは線に沿った長さなので座標と一緒に伸び縮みする
     return v;
@@ -253,7 +259,7 @@ TL.Engine = class Engine {
 
   activeStrokeCount() {
     let n = 0;
-    for (const o of this.ops.values()) if (o.active && (o.ev.type === 'stroke' || o.ev.type === 'mesh')) n++;
+    for (const o of this.ops.values()) if (o.active && TL.isMark(o.ev)) n++;
     return n;
   }
 
