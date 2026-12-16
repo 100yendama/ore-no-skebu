@@ -212,6 +212,18 @@
       });
       this.buildRail();
       this.buildSelectionBar();
+      this.scratch = new TL.Scratch({
+        tool: () => this.tool,
+        scale: () => this.view.view.s,
+        bg: () => this.engine?.bg || '#fff',
+        pressure: (e) => this.view._pressure(e),
+        // 選択・移動の道具のときに開いたら、ペンに持ち替えて試せるようにする
+        beforeOpen: () => { if (!this.tool.brush) this.setTool('pen'); },
+      });
+      const scratchBtn = $('#btn-scratch');
+      scratchBtn.onclick = () => this.scratch.toggle(scratchBtn);
+      new MutationObserver(() => scratchBtn.setAttribute('aria-expanded', String(this.scratch.isOpen)))
+        .observe($('#scratch'), { attributes: true, attributeFilter: ['hidden'] });
       $('#btn-back').onclick = () => this.close();
       $('#btn-undo').onclick = () => this.undo();
       $('#btn-redo').onclick = () => this.redo();
@@ -377,7 +389,8 @@
     },
 
     // いまの設定（ブラシ・色・太さ・濃さ・入り・抜き）で引いた見本の線。
-    // 画面上で約300pxの線を縮めて描くので、太さ・入り・抜きと線全体の比率は、いまの表示倍率で描いたときと同じに見える。
+    // いまの表示倍率で画面に描いたときと同じ大きさで描く（太さも入り・抜きも同じ倍率）。
+    // 太すぎて欄に収まらないときだけ、線全体を同じ割合で縮める。形（太さと入り・抜きの比率）は変わらない。
     drawStrokePreview() {
       const c = $('#stroke-preview');
       const box = c.parentElement, dpr = window.devicePixelRatio || 1;
@@ -390,25 +403,24 @@
       const brushId = this.tool.brush;
       if (!brushId) return;
       const erase = brushId === 'eraser';
-      const s = this.view?.view.s || 1;
-      const width = Math.min(H * 0.42, Math.max(1.5 * dpr, this.tool.size * s * dpr));
+      const s = (this.view?.view.s || 1) * dpr; // 絵の上の px → 見本の px
+      const real = this.tool.size * s, cap = H * 0.42;
+      const k = real > cap ? cap / real : 1;
+      const width = Math.max(1.5 * dpr, real * k);
       const pad = width / 2 + 4 * dpr, amp = Math.max(0, H / 2 - pad);
       const x0 = pad, x1 = W - pad, n = Math.max(2, Math.ceil((x1 - x0) / (0.75 * dpr)));
       const pts = new Float32Array(n * 4);
-      let len = 0;
       for (let i = 0; i < n; i++) {
         const t = i / (n - 1);
         pts[i * 4] = x0 + (x1 - x0) * t;
         pts[i * 4 + 1] = H / 2 - amp * 0.7 * Math.sin(t * Math.PI * 2);
         pts[i * 4 + 2] = 1;
         pts[i * 4 + 3] = i * 8;
-        if (i) len += Math.hypot(pts[i * 4] - pts[i * 4 - 4], pts[i * 4 + 1] - pts[i * 4 - 3]);
       }
-      const g = len / 300; // 見本の線の px / 画面上の px
       const stroke = {
         brush: erase ? 'pen' : brushId, color: erase ? '#b4bcc4' : this.tool.color,
         size: width, opacity: erase ? 1 : this.tool.opacity, pts,
-        taper: erase ? null : [this.tool.taper[0] * s * g, this.tool.taper[1] * s * g], // 絵の上の px → 画面上の px → 見本の px
+        taper: erase ? null : [this.tool.taper[0] * s * k, this.tool.taper[1] * s * k],
       };
       if (!this._pvScratch || this._pvScratch.width !== W || this._pvScratch.height !== H) this._pvScratch = TL.makeCanvas(W, H, true);
       TL.brushes.drawStroke(c, this._pvScratch, stroke);
@@ -437,6 +449,7 @@
     },
 
     async close() {
+      this.scratch.close();
       if (!this.doc) return gallery.show();
       await this.writer.flush();
       await this.saveMeta(true);

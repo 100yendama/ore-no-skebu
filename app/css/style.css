@@ -121,8 +121,27 @@ button[aria-pressed="true"].quiet { background: var(--accent-soft); color: #1d5f
 @keyframes chip-flash { from { background: var(--accent-soft); } to { background: #fff; } }
 @media (prefers-reduced-motion: reduce) { .active-layer-chip.flash { animation: none; } }
 .rail-block { border-top: 1px solid var(--line); margin-top: 8px; padding-top: 10px; display: flex; flex-direction: column; gap: 10px; }
-.stroke-preview { height: 48px; background: #fff; border-radius: var(--radius-s); box-shadow: inset 0 0 0 1px var(--line); overflow: hidden; }
-.stroke-preview canvas { display: block; width: 100%; height: 100%; }
+.stroke-preview {
+  position: relative; display: block; width: 100%; height: 48px; padding: 0; border: none;
+  background: #fff; border-radius: var(--radius-s); box-shadow: inset 0 0 0 1px var(--line); overflow: hidden;
+}
+.stroke-preview canvas { display: block; width: 100%; height: 100%; pointer-events: none; }
+.stroke-preview:hover, .stroke-preview[aria-expanded="true"] { box-shadow: inset 0 0 0 1.5px var(--accent); }
+.stroke-preview-hint {
+  position: absolute; right: 2px; top: 2px; padding: 0 4px; font-size: 10px; line-height: 15px;
+  color: var(--muted); background: rgba(255, 255, 255, 0.85); border-radius: 3px; pointer-events: none;
+}
+.stroke-preview:hover .stroke-preview-hint, .stroke-preview[aria-expanded="true"] .stroke-preview-hint { color: #1d5f80; }
+/* 試し書き：道具欄の横に開く紙。作品には残らない */
+.scratch {
+  position: fixed; z-index: 30; padding: 6px 8px 8px; background: var(--panel);
+  border: 1px solid var(--line); border-radius: var(--radius-m); box-shadow: 0 8px 28px rgba(20, 30, 40, 0.22);
+}
+.scratch-head { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; }
+.scratch-title { font-weight: 600; }
+.scratch-note { flex: 1; font-size: 11px; color: var(--muted); }
+.scratch-head button { padding: 2px 8px; font-size: 12px; }
+.scratch canvas { display: block; background: #fff; border-radius: var(--radius-s); box-shadow: 0 0 0 1px var(--line); touch-action: none; cursor: crosshair; }
 .slider:has(input:disabled) .slider-head { opacity: 0.5; }
 .slider { display: flex; flex-direction: column; gap: 2px; }
 .texture { display: flex; flex-direction: column; gap: 4px; }

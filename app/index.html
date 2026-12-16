@@ -49,7 +49,7 @@
           <span class="chip-body"><canvas id="active-layer-thumb" class="chip-thumb" width="32" height="24"></canvas><span id="active-layer-name" class="chip-name"></span></span>
         </button>
         <div class="rail-block">
-          <div class="stroke-preview" title="いまの設定で引いた線の見本"><canvas id="stroke-preview" aria-label="線の見本"></canvas></div>
+          <button id="btn-scratch" class="stroke-preview" type="button" title="いまの設定で引いた線の見本&#10;押すと試し書きできます" aria-label="試し書きを開く" aria-expanded="false"><canvas id="stroke-preview"></canvas><span class="stroke-preview-hint">試し書き</span></button>
           <div class="texture" role="group" aria-labelledby="texture-head">
             <span class="slider-head"><span id="texture-head">質感</span></span>
             <div id="textures" class="texture-btns"></div>
@@ -206,6 +206,16 @@
 
   <div id="toast" class="toast" role="status" hidden></div>
 
+  <div id="scratch" class="scratch" role="dialog" aria-label="試し書き" hidden>
+    <div class="scratch-head">
+      <span class="scratch-title">試し書き</span>
+      <span class="scratch-note">作品には残りません</span>
+      <button id="scratch-clear" class="quiet" type="button">全部消す</button>
+      <button id="scratch-close" class="quiet" type="button">閉じる</button>
+    </div>
+    <canvas id="scratch-canvas"></canvas>
+  </div>
+
   <script src="vendor/mp4-muxer.js"></script>
   <script src="js/storage.js"></script>
   <script src="js/brushes.js"></script>
@@ -214,6 +224,7 @@
   <script src="js/fileio.js"></script>
   <script src="js/selection.js"></script>
   <script src="js/canvas-view.js"></script>
+  <script src="js/scratch.js"></script>
   <script src="js/main.js"></script>
 </body>
 </html>
