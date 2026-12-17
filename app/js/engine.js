@@ -17,6 +17,8 @@
 //   delete       { id, targets: [stroke/mesh/fill id] }   選んだ線を消す。元の線の記録は残る
 //   undo         { target }
 //   redo         { target }
+//   screen       { k: 'view' | 'ui' | 'scratch', ... }  画面の様子の記録（表示位置・道具・試し書き）。絵には影響しない。
+//                 タイムラプスの「画面全体」で使う。中身は screen.js の冒頭を参照
 'use strict';
 window.TL = window.TL || {};
 
@@ -58,6 +60,7 @@ TL.Engine = class Engine {
         this.order.push(ev.layer.id);
         return { layers: [ev.layer.id], structure: true };
       }
+      case 'screen': return {};
       case 'layer-props': {
         const L = this.layers.get(ev.layer);
         if (L) Object.assign(L, ev.props);

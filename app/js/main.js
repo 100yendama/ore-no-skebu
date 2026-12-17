@@ -155,8 +155,8 @@
     return [w, h].map((v) => Math.round(v * k / 2) * 2);
   }
   const PRESETS = [
-    { label: '画面に合わせる', show: true, w: () => Math.round(window.innerWidth * 1.25 / 2) * 2, h: () => Math.round((window.innerHeight - 120) * 1.25 / 2) * 2 },
-    { label: '描くところの形に合わせる', show: true, w: () => stagePaper()[0], h: () => stagePaper()[1] },
+    // 既定（いちばん上）：開いたとき、紙が編集画面の真ん中にぴったり収まる
+    { label: '画面にぴったり', show: true, w: () => stagePaper()[0], h: () => stagePaper()[1] },
     { label: '横長 1920 × 1080', w: () => 1920, h: () => 1080 },
     { label: '正方形 2048 × 2048', w: () => 2048, h: () => 2048 },
     { label: '縦長 1440 × 1920', w: () => 1440, h: () => 1920 },
@@ -232,7 +232,10 @@
         notify,
         placeSelectionBar: (sb) => this.placeSelectionBar(sb),
         onZoom: (s) => { $('#zoom-label').textContent = `${Math.round(s * 100)}%`; this.drawStrokePreview(); },
+        onView: () => this.noteView?.(),
       });
+      this.noteUI = throttle(() => this._flushUI(), 120);
+      this.noteView = throttle(() => this._flushView(), 100);
       this.buildRail();
       this.buildSelectionBar();
       this.scratch = new TL.Scratch({
@@ -244,6 +247,7 @@
         smoothing: () => stabSigma(this.stabUI),
         // 選択・移動の道具のときに開いたら、ペンに持ち替えて試せるようにする
         beforeOpen: () => { if (!this.tool.brush) this.setTool('pen'); },
+        record: (data) => this.record('scratch', data),
       });
       const scratchBtn = $('#btn-scratch');
       scratchBtn.onclick = () => this.scratch.toggle(scratchBtn);
@@ -452,7 +456,7 @@
       $('#opacity').disabled = (!isBrush || erase) && this.tool.id !== 'fill';
       $('#size').value = sliderFromSize(this.tool.size);
       $('#opacity').value = Math.round(this.tool.opacity * 100);
-      $('#size-value').textContent = `${this.tool.size < 10 ? this.tool.size.toFixed(1) : Math.round(this.tool.size)}px`;
+      $('#size-value').textContent = sizeLabel(this.tool.size);
       $('#opacity-value').textContent = erase ? '—' : `${Math.round(this.tool.opacity * 100)}%`;
       for (const key of ['in', 'out']) {
         const input = $(`#taper-${key}`), v = this.taperUI[key], px = taperPx(v);
@@ -467,6 +471,7 @@
       $('#stabilizer-value').textContent = stabLabel(this.stabUI);
       this.drawStrokePreview();
       $('#current-color').style.background = this.tool.color;
+      this.noteUI?.();
     },
 
     // いまの設定（ブラシ・色・太さ・濃さ・入り・抜き）で引いた見本の線。
@@ -478,32 +483,7 @@
       const W = Math.round(box.clientWidth * dpr), H = Math.round(box.clientHeight * dpr);
       if (!W || !H) return;
       if (c.width !== W || c.height !== H) { c.width = W; c.height = H; }
-      const ctx = c.getContext('2d');
-      ctx.fillStyle = this.engine?.bg || '#fff';
-      ctx.fillRect(0, 0, W, H);
-      const brushId = this.tool.brush;
-      if (this.tool.id === 'fill') { ctx.globalAlpha = this.tool.opacity; ctx.fillStyle = this.tool.color; ctx.fillRect(0, 0, W, H); ctx.globalAlpha = 1; return; }
-      if (!brushId) return;
-      const erase = brushId === 'eraser';
-      const s = (this.view?.view.s || 1) * dpr; // 絵の上の px → 見本の px
-      const width = Math.max(1.5 * dpr, this.tool.size * s);
-      const pad = Math.min(width / 2 + 4 * dpr, W / 4), amp = Math.max(0, H / 2 - width / 2 - 4 * dpr);
-      const x0 = pad, x1 = W - pad, n = Math.max(2, Math.ceil((x1 - x0) / (0.75 * dpr)));
-      const pts = new Float32Array(n * 4);
-      for (let i = 0; i < n; i++) {
-        const t = i / (n - 1);
-        pts[i * 4] = x0 + (x1 - x0) * t;
-        pts[i * 4 + 1] = H / 2 - amp * 0.7 * Math.sin(t * Math.PI * 2);
-        pts[i * 4 + 2] = 1;
-        pts[i * 4 + 3] = i * 8;
-      }
-      const stroke = {
-        brush: erase ? 'pen' : brushId, color: erase ? '#b4bcc4' : this.tool.color,
-        size: width, opacity: erase ? 1 : this.tool.opacity, pts,
-        taper: erase ? null : [this.tool.taper[0] * s, this.tool.taper[1] * s],
-      };
-      if (!this._pvScratch || this._pvScratch.width !== W || this._pvScratch.height !== H) this._pvScratch = TL.makeCanvas(W, H, true);
-      TL.brushes.drawStroke(c, this._pvScratch, stroke);
+      TL.screen.paintSample(c, this.tool, this.view?.view.s || 1, this.engine?.bg || '#fff', dpr);
     },
 
     async open(id) {
@@ -519,6 +499,7 @@
       $('#doc-title').value = doc.name;
       document.title = `${doc.name} — 俺のスケブ`;
       setOpenDoc(id);
+      this._ui = null; this._vw = null; // 開くたびに、そのときの様子を全部記録し直す
       this.view.fitted = false;
       this.view.setEngine(this.engine);
       this.drawStrokePreview();
@@ -535,6 +516,48 @@
       await this.saveMeta(true);
       this.doc = null; this.engine = null;
       gallery.show();
+    },
+
+    // ---- 画面の様子の記録（タイムラプスの「画面全体」用。絵には影響しない） ----
+    record(k, data) {
+      if (!this.engine || !this.writer || $('#editor').hidden) return;
+      const ev = { type: 'screen', t: Date.now(), k, ...data };
+      this.engine.apply(ev);
+      this.writer.append(ev);
+    },
+
+    uiState() {
+      const t = this.tool;
+      return {
+        tool: t.id, tex: this.texture, color: t.color, size: t.size, opacity: Math.round(t.opacity * 100) / 100,
+        ti: this.taperUI.in, to: this.taperUI.out, stab: this.stabUI, active: this.active, layers: this.layersOpen,
+        recent: this.recent.map((r) => r.c).join(' '), name: this.doc?.name || '',
+      };
+    },
+
+    // 道具欄・レイヤー・題名のうち、前に記録してから変わった項目だけを記録する
+    _flushUI() {
+      if (!this.engine) return;
+      const s = this.uiState(), d = {}, prev = this._ui;
+      for (const k of Object.keys(s)) if (!prev || s[k] !== prev[k]) d[k] = s[k];
+      if (!Object.keys(d).length) return;
+      if (!prev) d.full = 1;
+      this._ui = s;
+      this.record('ui', d);
+    },
+
+    // 表示倍率・位置と、描くところ・窓の大きさ
+    _flushView() {
+      if (!this.engine || !this.view.cw) return;
+      const v = this.view, r = $('#stage').getBoundingClientRect();
+      const s = {
+        s: Math.round(v.view.s * 1e5) / 1e5, x: Math.round(v.view.x * 10) / 10, y: Math.round(v.view.y * 10) / 10,
+        w: Math.round(v.cw), h: Math.round(v.ch), l: Math.round(r.left), top: Math.round(r.top), W: window.innerWidth, H: window.innerHeight,
+      };
+      const key = JSON.stringify(s);
+      if (key === this._vw) return;
+      this._vw = key;
+      this.record('view', s);
     },
 
     // すべての変更はここを通る：記録してから適用
@@ -587,6 +610,7 @@
       this.layersOpen = !this.layersOpen;
       $('#layers-panel').hidden = !this.layersOpen;
       $('#btn-layers').setAttribute('aria-pressed', this.layersOpen);
+      this.noteUI();
     },
 
     renderLayers() {
@@ -636,6 +660,7 @@
       const i = this.engine.order.indexOf(this.active);
       $('#layer-up').disabled = i >= this.engine.order.length - 1;
       $('#layer-down').disabled = i <= 0;
+      this.noteUI?.();
     },
 
     // ---- レイヤーをドラッグで並べ替える ----
@@ -742,6 +767,7 @@
       this.doc.name = name;
       $('#doc-title').value = name;
       document.title = `${name} — 俺のスケブ`;
+      this.noteUI();
       await TL.storage.putDoc({ ...this.doc });
     },
 
@@ -834,6 +860,18 @@
   const taperLabel = (px) => (px <= 0 ? 'なし' : px < 30 ? '短め' : px < 90 ? 'ふつう' : px < 170 ? '長め' : '最長');
   const sizeFromSlider = (v) => Math.round(0.5 * Math.pow(240, v / 100) * 10) / 10;
   const sliderFromSize = (s) => Math.round((Math.log(s / 0.5) / Math.log(240)) * 100);
+  const sizeLabel = (s) => `${s < 10 ? s.toFixed(1) : Math.round(s)}px`;
+  // タイムラプスの「画面全体」で道具欄を描き直すときにも使う
+  TL.ui = { PALETTE, TEXTURES, ICONS, taperPx, taperLabel, stabLabel, sizeLabel, sliderFromSize };
+
+  // 続けて呼ばれても ms に1回だけ fn を呼ぶ（最後の呼び出しの後にも必ず1回呼ぶ）
+  const throttle = (fn, ms) => {
+    let timer = null, last = -Infinity;
+    return () => {
+      if (timer) return;
+      timer = setTimeout(() => { timer = null; last = performance.now(); fn(); }, Math.max(0, last + ms - performance.now()));
+    };
+  };
 
   // ---------------------------------------------------------------- タイムラプス
   const timelapse = {
@@ -878,11 +916,16 @@
     },
 
     rebuild() {
-      const mode = $('#tl-mode').value;
-      this.tl = TL.timelapse.build(editor.engine.events, { mode });
+      const mode = $('#tl-mode').value, crop = $('#tl-crop').value, e = editor.engine;
+      // 画面全体：道具欄・ズーム・試し書きも含めて、描いていたときの画面を描き直す
+      this.screen = crop === 'screen';
+      this.tl = TL.timelapse.build(editor.engine.events, { mode, screen: this.screen });
       this.renderer = new TL.timelapse.Renderer(this.tl);
-      const e = editor.engine;
-      this.rect = $('#tl-crop').value === 'content' ? TL.timelapse.contentRect(this.tl, e.width, e.height) : { x: 0, y: 0, w: e.width, h: e.height };
+      if (this.screen) {
+        this.script = new TL.screen.Script(this.tl, { engine: e, doc: editor.doc, geo: TL.screen.measure() });
+        this.painter = new TL.screen.Painter(this.script);
+        this.rect = { x: 0, y: 0, w: this.script.W, h: this.script.H };
+      } else this.rect = crop === 'content' ? TL.timelapse.contentRect(this.tl, e.width, e.height) : { x: 0, y: 0, w: e.width, h: e.height };
       this.head = Math.min(this.head, this.tl.total);
       this.updateMeta();
       this.render();
@@ -890,6 +933,11 @@
 
     outputSize() {
       const res = $('#tl-res').value;
+      if (this.screen) { // 画面は文字が読めるよう、短い辺を解像度に合わせる。原寸は窓の大きさそのまま
+        const k = res === 'source' ? window.devicePixelRatio || 1 : +res / Math.min(this.rect.w, this.rect.h);
+        const w = Math.round((this.rect.w * k) / 2) * 2;
+        return { w, h: Math.round((this.rect.h * k) / 2) * 2 };
+      }
       let w = res === 'source' ? this.rect.w : +res;
       // 縦長の絵は高さ基準にする
       if (res !== 'source' && this.rect.h > this.rect.w) w = (+res * this.rect.w) / this.rect.h;
@@ -913,8 +961,13 @@
       const cw = Math.max(1, Math.round(this.rect.w * k)), ch = Math.max(1, Math.round(this.rect.h * k));
       c.style.width = `${cw}px`; c.style.height = `${ch}px`;
       if (c.width !== Math.round(cw * dpr)) { c.width = Math.round(cw * dpr); c.height = Math.round(ch * dpr); }
-      this.renderer.seek(this.head);
-      this.renderer.draw(c, this.rect);
+      if (this.screen) {
+        const incomplete = this.painter.frame(c, this.head, this.renderer, { deadline: performance.now() + 25 });
+        if (incomplete && !this.playing) requestAnimationFrame(() => this.render()); // 拡大した絵の描き直しの続き
+      } else {
+        this.renderer.seek(this.head);
+        this.renderer.draw(c, this.rect);
+      }
       TL.timelapse.drawRibbon($('#ribbon-full'), this.tl, { playhead: this.head });
       const secs = +$('#tl-seconds').value || 30;
       $('#tl-time').textContent = `${(this.head / Math.max(1, this.tl.total) * secs).toFixed(1)} / ${secs}秒`;
@@ -944,15 +997,20 @@
 
     async export() {
       this.pause();
-      const { w } = this.outputSize();
+      const { w, h } = this.outputSize();
       const secs = Math.max(3, Math.min(600, +$('#tl-seconds').value || 30));
+      let frame = null;
+      if (this.screen) { // 見本の再生とは別に、最初から描き進める
+        const r = new TL.timelapse.Renderer(this.tl), painter = new TL.screen.Painter(this.script);
+        frame = (out, T) => painter.frame(out, T, r);
+      }
       const prog = $('#tl-progress');
       const name = editor.doc.name; // 書き出しの途中で作品を閉じることもあるので、先に控える
       $('#tl-export').hidden = true; $('#tl-exporting').hidden = false;
       this.abort = new AbortController();
       try {
         const res = await TL.timelapse.exportVideo(this.tl, {
-          rect: this.rect, width: w, seconds: secs, fps: 30, hold: 2.5, signal: this.abort.signal,
+          rect: this.rect, width: w, height: h, frame, seconds: secs, fps: 30, hold: 2.5, signal: this.abort.signal,
           onProgress: (p) => { prog.value = p; $('#tl-progress-label').textContent = `${Math.round(p * 100)}%`; },
         });
         TL.fileio.download(res.blob, `${TL.fileio.safeName(name)}_timelapse.${res.ext}`);

@@ -48,7 +48,7 @@ await page.screenshot({ path: OUT + '01-gallery-empty.png' });
 await step('新しい絵を作る', async () => {
   await page.click('#btn-new');
   await page.fill('#new-name', 'テスト');
-  await page.click('#new-sizes label:nth-child(2)');
+  await page.click('#new-sizes label:has-text("横長")');
   await page.click('button[value=create]');
   await page.waitForSelector('#editor:not([hidden])');
   await page.waitForTimeout(300);

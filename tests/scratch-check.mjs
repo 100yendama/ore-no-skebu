@@ -15,7 +15,7 @@ await page.waitForSelector('#editor:not([hidden])'); await page.waitForTimeout(3
 let fail = 0;
 const check = (name, ok, info = '') => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${name} ${info}`); if (!ok) fail++; };
 const setSlider = (sel, v) => page.$eval(sel, (el, v) => { el.value = v; el.dispatchEvent(new Event('input', { bubbles: true })); }, v);
-const docEvents = () => page.evaluate(() => TL.app.editor.engine.events.length);
+const docEvents = () => page.evaluate(() => TL.app.editor.engine.events.filter((e) => e.type !== 'screen').length);
 const nStrokes = () => page.evaluate(() => TL.app.editor.scratch.strokes.length);
 const isOpen = () => page.evaluate(() => TL.app.editor.scratch.isOpen);
 const inked = () => page.evaluate(() => {

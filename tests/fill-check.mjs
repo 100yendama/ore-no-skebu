@@ -34,8 +34,8 @@ const colorAt = (x, y, live = false) => page.evaluate(([x, y, live]) => {
   ed.engine.composite(k, live ? { pending: v._pending() } : {});
   return [...k.getImageData(0, 0, 1, 1).data].slice(0, 3).join();
 }, [x, y, live]);
-const nEvents = () => page.evaluate(() => TL.app.editor.engine.events.length);
-const last = () => page.evaluate(() => { const e = TL.app.editor.engine.events.at(-1); return { type: e.type, layer: e.layer, color: e.color }; });
+const nEvents = () => page.evaluate(() => TL.app.editor.engine.events.filter((e) => e.type !== 'screen').length);
+const last = () => page.evaluate(() => { const e = TL.app.editor.engine.events.filter((e) => e.type !== 'screen').at(-1); return { type: e.type, layer: e.layer, color: e.color }; });
 const picture = () => page.evaluate(() => {
   const e = TL.app.editor.engine, c = TL.makeCanvas(e.width, e.height), k = c.getContext('2d'); e.composite(k);
   const d = k.getImageData(0, 0, c.width, c.height).data; let h = 0; for (let i = 0; i < d.length; i++) h = (h * 31 + d[i]) | 0; return h;

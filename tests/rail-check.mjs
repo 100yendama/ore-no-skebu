@@ -1,4 +1,4 @@
-// 左ペイン・色・新規作成の確認：低い画面でも収まる・最近使った色・試し書きの上でのスポイト・描くところの形に合わせた紙
+// 左ペイン・色・新規作成の確認：低い画面でも収まる・最近使った色・試し書きの上でのスポイト・画面にぴったりの紙（新しい絵の既定）
 import { chromium } from 'playwright-core';
 import { pathToFileURL } from 'node:url';
 const browser = await chromium.launch({ executablePath: '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', headless: true });
@@ -14,7 +14,7 @@ await page.goto(pathToFileURL(process.cwd() + '/app/index.html').href);
 await page.waitForSelector('#gallery:not([hidden])');
 await page.click('#btn-new');
 check('大きさを測っても編集画面は出てこない', await page.isHidden('#editor'));
-await page.click('#new-sizes .choice:has-text("描くところの形")');
+check('新しい絵の大きさは「画面にぴったり」が最初から選ばれている', await page.isChecked('#new-sizes .choice:has-text("画面にぴったり") input'));
 await page.click('button[value=create]');
 await page.waitForSelector('#editor:not([hidden])'); await page.waitForTimeout(300);
 const gap = await page.evaluate(() => { const v = TL.app.editor.view, e = v.engine; return [v.view.x, v.view.y, v.cw - v.view.x - e.width * v.view.s, v.ch - v.view.y - e.height * v.view.s]; });

@@ -17,11 +17,12 @@ TL.timelapse = (() => {
   //       'final' = 最終的に残ったものだけ（undo された操作と undo/redo 自体を除く）。
   //                 移動・拡大縮小した線は、最初から最終的な位置・大きさで描く
   // gapCap: 手が止まっていた時間をこの ms までに詰める
-  function build(events, { mode = 'all', gapCap = 600 } = {}) {
+  // screen: 画面の様子の記録（ズーム・道具・試し書き）も時間軸に入れる（「画面全体」用）
+  function build(events, { mode = 'all', gapCap = 600, screen = false } = {}) {
     const { ids: alive, engine: fin } = finalState(events);
-    let src = events;
+    let src = screen ? events : events.filter((ev) => ev.type !== 'screen');
     if (mode === 'final') {
-      src = events.filter((ev) => {
+      src = src.filter((ev) => {
         if (ev.type === 'undo' || ev.type === 'redo' || ev.type === 'transform' || ev.type === 'delete') return false;
         if (ev.id && !alive.has(ev.id)) return false;
         return true;
@@ -37,7 +38,7 @@ TL.timelapse = (() => {
       const gap = prevEnd == null ? 0 : ev.t - prevEnd;
       if (prevEnd == null || gap > SESSION_GAP) sessions.push({ start: tau + (prevEnd == null ? 0 : Math.min(gap, gapCap)), real: ev.t });
       tau += Math.max(0, Math.min(gap, gapCap));
-      const dur = TL.isMark(ev) ? TL.brushes.duration(ev) : 0;
+      const dur = TL.isMark(ev) || (ev.type === 'screen' && ev.pts) ? TL.brushes.duration(ev) : 0; // 試し書きの線も引いた速さで見せる
       items.push({ ev, start: tau, dur, alive: !ev.id || alive.has(ev.id) });
       tau += dur;
       prevEnd = (ev.t || 0) + dur;
@@ -71,6 +72,7 @@ TL.timelapse = (() => {
       this.engine = new TL.Engine();
       this.idx = 0;
       this.pending = null;
+      this.cur = null;
       this.lastBox = null;
     }
     seek(T) {
@@ -84,6 +86,7 @@ TL.timelapse = (() => {
         this.idx++;
       }
       this.pending = null;
+      this.cur = null;
       const cur = items[this.idx];
       if (this.idx === 0 && cur && cur.ev.type === 'init') { this.engine.apply(cur.ev); this.idx++; }
       const it = items[this.idx];
@@ -91,8 +94,25 @@ TL.timelapse = (() => {
         this._preparePending(it.ev, TL.brushes.progress(it.ev, T - it.start));
       }
     }
+    // 描いている途中の線を、記録と同じ形の線として返す（拡大して描き直すとき用）
+    partial() {
+      const c = this.cur;
+      if (!c) return null;
+      if (!c.obj) {
+        const { ev, upto } = c;
+        if (ev.poly) c.obj = { layerId: ev.layer, stroke: ev, upto, key: `${ev.id}:${upto}` };
+        else {
+          const part = { ...ev };
+          if (ev.pts) part.pts = ev.pts.subarray(0, upto * 4); else part.tris = ev.tris.subarray(0, upto * 6);
+          c.obj = { layerId: ev.layer, stroke: part, key: `${ev.id}:${upto}` };
+        }
+        Object.assign(c.obj, this.pending); // 描き直しが間に合わないときに代わりに見せる画像
+      }
+      return c.obj;
+    }
     _preparePending(ev, upto) {
       const e = this.engine;
+      this.cur = { ev, upto };
       if (!this.pcanvas) { this.pcanvas = TL.makeCanvas(e.width, e.height); this.work = TL.makeCanvas(e.width, e.height); }
       if (ev.poly) { // 塗りつぶしは線の下にも敷くので、レイヤーの写しに描いて見せる
         const L = e.layers.get(ev.layer), w = this.work.getContext('2d');
@@ -162,14 +182,18 @@ TL.timelapse = (() => {
   }
 
   // MP4 書き出し。onProgress(0..1)、signal で中断
-  async function exportVideo(timeline, { rect, width, seconds = 30, fps = 30, hold = 2.5, onProgress, signal }) {
+  // frame(out, T) を渡すと、各コマをそれで描く（「画面全体」用）。なければ rect の範囲の絵を描く
+  async function exportVideo(timeline, { rect, width, height, frame, seconds = 30, fps = 30, hold = 2.5, onProgress, signal }) {
     const w = Math.round(width / 2) * 2;
-    const h = Math.round((w * rect.h) / rect.w / 2) * 2;
+    const h = height ? Math.round(height / 2) * 2 : Math.round((w * rect.h) / rect.w / 2) * 2;
     const out = TL.makeCanvas(w, h);
-    const r = new Renderer(timeline);
+    if (!frame) {
+      const r = new Renderer(timeline);
+      frame = (c, T) => { r.seek(T); r.draw(c, rect); };
+    }
     const times = frameTimes(timeline, seconds, fps, hold);
     const config = await pickEncoderConfig(w, h, fps);
-    if (!config) return exportWebm({ r, out, rect, times, fps, onProgress, signal });
+    if (!config) return exportWebm({ frame, out, times, fps, onProgress, signal });
 
     const muxer = new Mp4Muxer.Muxer({
       target: new Mp4Muxer.ArrayBufferTarget(),
@@ -185,11 +209,10 @@ TL.timelapse = (() => {
     for (let i = 0; i < times.length; i++) {
       if (signal?.aborted) { enc.close(); throw new DOMException('中断しました', 'AbortError'); }
       if (failure) throw failure;
-      r.seek(times[i]);
-      r.draw(out, rect);
-      const frame = new VideoFrame(out, { timestamp: Math.round((i * 1e6) / fps), duration: Math.round(1e6 / fps) });
-      enc.encode(frame, { keyFrame: i % (fps * 2) === 0 });
-      frame.close();
+      frame(out, times[i]);
+      const vf = new VideoFrame(out, { timestamp: Math.round((i * 1e6) / fps), duration: Math.round(1e6 / fps) });
+      enc.encode(vf, { keyFrame: i % (fps * 2) === 0 });
+      vf.close();
       if (enc.encodeQueueSize > 8) await new Promise((res) => enc.addEventListener('dequeue', res, { once: true }));
       if (i % 5 === 0) { onProgress?.(i / times.length); await new Promise((res) => setTimeout(res, 0)); }
     }
@@ -201,7 +224,7 @@ TL.timelapse = (() => {
   }
 
   // WebCodecs が使えない環境向け：実時間で録画する
-  async function exportWebm({ r, out, rect, times, fps, onProgress, signal }) {
+  async function exportWebm({ frame, out, times, fps, onProgress, signal }) {
     const stream = out.captureStream(0);
     const track = stream.getVideoTracks()[0];
     const rec = new MediaRecorder(stream, { mimeType: 'video/webm', videoBitsPerSecond: 8e6 });
@@ -211,8 +234,7 @@ TL.timelapse = (() => {
     rec.start();
     for (let i = 0; i < times.length; i++) {
       if (signal?.aborted) { rec.stop(); throw new DOMException('中断しました', 'AbortError'); }
-      r.seek(times[i]);
-      r.draw(out, rect);
+      frame(out, times[i]);
       track.requestFrame();
       onProgress?.(i / times.length);
       await new Promise((res) => setTimeout(res, 1000 / fps));
@@ -224,16 +246,25 @@ TL.timelapse = (() => {
 
   // ---- 制作過程のリボン ----
   // canvas に時間軸を描く。stroke はその色の目盛り、undo で消えた操作は薄く、消しゴムは灰色の短い目盛り。
-  function drawRibbon(canvas, timeline, { playhead = null, compact = false } = {}) {
-    const dpr = window.devicePixelRatio || 1;
-    const cw = canvas.clientWidth, ch = canvas.clientHeight;
-    if (canvas.width !== Math.round(cw * dpr) || canvas.height !== Math.round(ch * dpr)) {
-      canvas.width = Math.round(cw * dpr); canvas.height = Math.round(ch * dpr);
+  // into: { ctx, x, y, w, h, k } を渡すと、その ctx の中の四角に描く（「画面全体」の下のバー用）。upto: この時刻までの分だけ描く
+  function drawRibbon(canvas, timeline, { playhead = null, compact = false, into = null, upto = null } = {}) {
+    let ctx, cw, ch;
+    if (into) {
+      ({ ctx, w: cw, h: ch } = into);
+      ctx.save();
+      ctx.setTransform(into.k, 0, 0, into.k, into.x * into.k + (into.ox || 0), into.y * into.k + (into.oy || 0));
+      ctx.beginPath(); ctx.rect(0, 0, cw, ch); ctx.clip();
+    } else {
+      const dpr = window.devicePixelRatio || 1;
+      cw = canvas.clientWidth; ch = canvas.clientHeight;
+      if (canvas.width !== Math.round(cw * dpr) || canvas.height !== Math.round(ch * dpr)) {
+        canvas.width = Math.round(cw * dpr); canvas.height = Math.round(ch * dpr);
+      }
+      ctx = canvas.getContext('2d');
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, cw, ch);
     }
-    const ctx = canvas.getContext('2d');
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.clearRect(0, 0, cw, ch);
-    const total = Math.max(1, timeline.total);
+    const total = Math.max(1, upto ?? timeline.total);
     const top = compact ? 3 : 14, bottom = ch - (compact ? 3 : 6);
     const X = (t) => (t / total) * cw;
 
@@ -255,6 +286,7 @@ TL.timelapse = (() => {
 
     for (const it of timeline.items) {
       const ev = it.ev;
+      if (upto != null && it.start > upto) break;
       if (TL.isMark(ev)) {
         const x = X(it.start), w = Math.max(1, X(it.start + it.dur) - x);
         const erase = TL.brushes.BRUSHES[ev.brush]?.erase;
@@ -279,6 +311,7 @@ TL.timelapse = (() => {
       ctx.fillStyle = '#2f7fa8';
       ctx.fillRect(x - 1, 0, 2, ch);
     }
+    if (into) ctx.restore();
   }
 
   function formatMs(ms) {

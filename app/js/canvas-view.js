@@ -20,6 +20,7 @@ TL.CanvasView = class CanvasView {
     this.dirty = null;
     this.needsDraw = true;
     this.sel = new TL.Selection(this);
+    this.sharp = new TL.SharpLayers(); // 拡大したときに線の記録から細かく描き直したレイヤー
     this.overrides = null;  // 範囲選択のドラッグ中に、レイヤーの代わりに表示するキャンバス
     this.selPointer = null;
     this.fill = null;       // 塗りつぶしで押している間 { id, layer, f, x0, gap0, gap, ev, stale }
@@ -41,6 +42,7 @@ TL.CanvasView = class CanvasView {
     this.preview = TL.makeCanvas(engine.width, engine.height, true); // 紙目適用済み
     this.work = TL.makeCanvas(engine.width, engine.height);    // 消しゴム用のレイヤー作業コピー
     this.tail = TL.makeCanvas(engine.width, engine.height, true);    // 抜きのかかる末尾（毎フレーム描き直す）
+    this.sharp.reset();
     this.sel.ids = []; this.sel.lasso = null; this.sel.drag = null; this.sel.press = null; this.sel.hoverId = null; this.sel.lastPick = null; this.overrides = null; this.sel.ver = -1;
     this.fit();
   }
@@ -99,11 +101,23 @@ TL.CanvasView = class CanvasView {
     ctx.fillRect(x + 2, y + 3, e.width * s, e.height * s);
     ctx.fillStyle = 'rgba(30,45,60,0.06)';
     ctx.fillRect(x - 1, y - 1, e.width * s + 2, e.height * s + 2);
-    // 絵
-    ctx.setTransform(d * s, 0, 0, d * s, d * x, d * y);
-    ctx.imageSmoothingEnabled = s < 2;
-    ctx.imageSmoothingQuality = 'high';
-    e.composite(ctx, { pending: this._pending(), overrides: this.overrides });
+    // 絵。拡大しているときは、レイヤーの画像を引き伸ばさず線の記録から画面の細かさで描く（角ばったりぼやけたりしない）
+    const k = s * d;
+    if (TL.SharpLayers.wanted(k)) {
+      this.sharp.setView({ k, ox: -x * d, oy: -y * d, w: this.canvas.width, h: this.canvas.height });
+      ctx.save();
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.beginPath(); ctx.rect(x * d, y * d, e.width * k, e.height * k); ctx.clip(); // 紙の外にはみ出た線は見せない
+      const incomplete = this.sharp.composite(ctx, e, { deadline: performance.now() + 12, pending: this._sharpPending(), overrides: this.overrides });
+      ctx.restore();
+      if (incomplete) this.needsDraw = true; // 描き直しの続きは次の画面更新で
+      ctx.setTransform(d * s, 0, 0, d * s, d * x, d * y);
+    } else {
+      ctx.setTransform(d * s, 0, 0, d * s, d * x, d * y);
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
+      e.composite(ctx, { pending: this._pending(), overrides: this.overrides });
+    }
     this.sel.sync();
     this.sel.drawInDoc(ctx);
     // ブラシの大きさの輪郭
@@ -121,6 +135,23 @@ TL.CanvasView = class CanvasView {
     this.sel.drawOnScreen(ctx);
     if (this.fill) this._drawFillGuide(ctx);
     this.host.placeSelectionBar?.(this.sel.active && !this.sel.drag ? this.sel.screenBox() : null);
+    // 表示位置が変わったら知らせる（タイムラプスの「画面全体」のための記録）
+    const vk = `${s}|${x}|${y}|${this.cw}|${this.ch}`;
+    if (vk !== this._viewKey) { this._viewKey = vk; this.host.onView?.(); }
+  }
+
+  // 拡大表示用：描いている途中の線を、記録と同じ形の線として渡す（細かく描き直せるように）
+  _sharpPending() {
+    const p = this._pending();
+    if (!p) return null;
+    if (this.fill) return { ...p, stroke: this.fill.ev, key: this.fill.ev };
+    const st = this.stroke;
+    if (st.snapVer !== st.ver) {
+      st.snapVer = st.ver;
+      st.snap = { type: 'stroke', brush: st.brushId, color: st.color, size: st.size, opacity: st.opacity, pts: new Float32Array(st.pts) };
+      if (st.taper) st.snap.taper = st.taper;
+    }
+    return { ...p, stroke: st.snap, key: st.snap };
   }
 
   _pending() {
@@ -407,6 +438,7 @@ TL.CanvasView = class CanvasView {
   _settle(end = false) {
     const st = this.stroke, from = st.stab.frozen;
     st.stab.settle(end);
+    st.ver = (st.ver || 0) + 1;
     const pts = st.pts, np = pts.length / 4;
     st.cum.length = Math.min(st.cum.length, from);
     for (let i = st.cum.length; i < np; i++) {

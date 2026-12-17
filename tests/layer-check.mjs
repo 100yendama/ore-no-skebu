@@ -67,7 +67,7 @@ await page.mouse.up();
 await page.waitForTimeout(150);
 check('いちばん下をいちばん上へ移せる', (await names()).join() === 'e1s線画,色塗り,レイヤー 2', (await names()).join());
 check('動かしたレイヤーが描く先になる', (await activeName()) === 'e1s線画');
-check('並べ替えは記録される', (await page.evaluate(() => TL.app.editor.engine.events.at(-1).type)) === 'layer-move');
+check('並べ替えは記録される', (await page.evaluate(() => TL.app.editor.engine.events.filter((e) => e.type !== 'screen').at(-1).type)) === 'layer-move');
 check('ドラッグのあとに名前の入力欄が出ない', !(await page.isVisible('.layer-rename')));
 
 // 真ん中へ
@@ -82,18 +82,18 @@ await page.keyboard.press('Meta+z'); await page.waitForTimeout(100);
 check('取り消すと元の順番に戻る', (await names()).join() === 'e1s線画,色塗り,レイヤー 2', (await names()).join());
 
 // 少しだけ動かしたクリックは並べ替えにならない
-const before = await page.evaluate(() => TL.app.editor.engine.events.length);
+const before = await page.evaluate(() => TL.app.editor.engine.events.filter((e) => e.type !== 'screen').length);
 const r2 = await rowBox(2);
 await page.mouse.move(r2.x + 120, r2.y + r2.height / 2); await page.mouse.down();
 await page.mouse.move(r2.x + 120, r2.y + r2.height / 2 + 2); await page.mouse.up();
 await page.waitForTimeout(100);
-check('2px 動いただけのクリックは選ぶだけ', (await page.evaluate(() => TL.app.editor.engine.events.length)) === before && (await activeName()) === '色塗り');
+check('2px 動いただけのクリックは選ぶだけ', (await page.evaluate(() => TL.app.editor.engine.events.filter((e) => e.type !== 'screen').length)) === before && (await activeName()) === '色塗り');
 
 // 同じ位置に戻したら記録しない
 const r1 = await rowBox(1);
 await drag(1, r1.y + r1.height / 2 + 6);
 await page.mouse.up(); await page.waitForTimeout(100);
-check('同じ位置に落としたら記録しない', (await page.evaluate(() => TL.app.editor.engine.events.length)) === before);
+check('同じ位置に落としたら記録しない', (await page.evaluate(() => TL.app.editor.engine.events.filter((e) => e.type !== 'screen').length)) === before);
 
 // 再読み込みしても名前と順番が残る
 await page.waitForTimeout(1800);

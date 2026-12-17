@@ -1,5 +1,6 @@
 // 試し書き：道具欄の「線の見本」を押すと開く小さな紙。いまのペンの設定で描いて確かめられる。
-// 描いた線は作品にもタイムラプスにも残らない（開いている間だけのもの。リロードすると消える）。
+// 描いた線は作品には残らない（開いている間だけのもの。リロードすると消える）。
+// タイムラプスの「画面全体」で見せるため、開け閉めと線は操作ログに記録する（host.record）。
 // 線の大きさは、いまの表示倍率でキャンバスに描いたときと同じにする。
 'use strict';
 window.TL = window.TL || {};
@@ -36,6 +37,8 @@ TL.Scratch = class Scratch {
     this.el.style.top = `${Math.max(8, Math.min(a.top - 8, window.innerHeight - this.el.offsetHeight - 8))}px`;
     this._resize(w, h);
     this.render();
+    const p = this.el.getBoundingClientRect(), c = this.canvas.getBoundingClientRect(), r = (v) => Math.round(v * 10) / 10;
+    this.host.record?.({ op: 'open', x: r(c.left), y: r(c.top), w, h, px: r(p.left), py: r(p.top), pw: r(p.width), ph: r(p.height) });
   }
 
   close() {
@@ -43,10 +46,12 @@ TL.Scratch = class Scratch {
     this._cancel();
     this.el.hidden = true;
     this.hover = null;
+    this.host.record?.({ op: 'close' });
   }
 
   clear() {
     if (!this.strokes.length) return;
+    this.host.record?.({ op: 'clear' });
     this.undoStack.push(this.strokes);
     this.redoStack = [];
     this.strokes = [];
@@ -56,6 +61,7 @@ TL.Scratch = class Scratch {
 
   undo() {
     if (!this.undoStack.length) return;
+    this.host.record?.({ op: 'undo' });
     this.redoStack.push(this.strokes);
     this.strokes = this.undoStack.pop();
     this._rebuildInk();
@@ -64,6 +70,7 @@ TL.Scratch = class Scratch {
 
   redo() {
     if (!this.redoStack.length) return;
+    this.host.record?.({ op: 'redo' });
     this.undoStack.push(this.strokes);
     this.strokes = this.redoStack.pop();
     this._rebuildInk();
@@ -201,7 +208,7 @@ TL.Scratch = class Scratch {
     const tp = !brush.erase && tool.taper ? tool.taper.map((v) => v * k) : null;
     const [x, y] = this._pos(e);
     this.cur = {
-      id: e.pointerId, byKey, brush: tool.brush, erase: !!brush.erase,
+      id: e.pointerId, byKey, brush: tool.brush, erase: !!brush.erase, t0: Date.now(),
       color: tool.color, size: tool.size * k, opacity: tool.opacity,
       taper: tp && (tp[0] > 0 || tp[1] > 0) ? tp : null,
       stab: new TL.Stabilizer(this.dpr, this.host.smoothing?.() ?? 0, 0.5 * k),
@@ -223,6 +230,12 @@ TL.Scratch = class Scratch {
     this.strokes = [...this.strokes, stroke];
     TL.brushes.drawStroke(this.ink, this.buf, stroke);
     this.render();
+    // 記録は紙の上の画面 px で（画面の細かさによらないように）
+    const d = this.dpr, pts = new Float32Array(stroke.pts);
+    for (let i = 0; i < pts.length; i += 4) { pts[i] /= d; pts[i + 1] /= d; }
+    const rec = { op: 'stroke', t: st.t0, brush: stroke.brush, color: stroke.color, size: stroke.size / d, opacity: stroke.opacity, pts };
+    if (stroke.taper) rec.taper = stroke.taper.map((v) => v / d);
+    this.host.record?.(rec);
   }
 
   // Shift で描いた線を終える。押してすぐ離しただけなら残さない
