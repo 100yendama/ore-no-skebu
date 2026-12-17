@@ -1,5 +1,6 @@
 // IndexedDB 永続化。作品メタデータ（docs）と追記専用の操作ログ（events）を分けて持つ。
 // events は [docId, seq] をキーに1件ずつ追記するので、描いた直後にブラウザが落ちても失われない。
+// pictures は開くのを速くするための控え（レイヤーごとの描き上がった絵）。操作ログからいつでも作り直せる。
 'use strict';
 window.TL = window.TL || {};
 
@@ -10,13 +11,18 @@ TL.storage = (() => {
   function open() {
     if (dbp) return dbp;
     dbp = new Promise((resolve, reject) => {
-      const req = indexedDB.open(DB_NAME, 1);
+      const req = indexedDB.open(DB_NAME, 2);
       req.onupgradeneeded = () => {
         const db = req.result;
         if (!db.objectStoreNames.contains('docs')) db.createObjectStore('docs', { keyPath: 'id' });
         if (!db.objectStoreNames.contains('events')) db.createObjectStore('events', { keyPath: ['docId', 'seq'] });
+        if (!db.objectStoreNames.contains('pictures')) db.createObjectStore('pictures', { keyPath: 'docId' });
       };
-      req.onsuccess = () => resolve(req.result);
+      req.onsuccess = () => {
+        const db = req.result;
+        db.onversionchange = () => db.close(); // 新しい版のページが開いたら道を譲る（古いタブが残っていても固まらない）
+        resolve(db);
+      };
       req.onerror = () => reject(req.error);
     });
     return dbp;
@@ -71,10 +77,21 @@ TL.storage = (() => {
   }
 
   function deleteDoc(docId) {
-    return tx(['docs', 'events'], 'readwrite', (t) => {
+    return tx(['docs', 'events', 'pictures'], 'readwrite', (t) => {
       t.objectStore('docs').delete(docId);
       t.objectStore('events').delete(IDBKeyRange.bound([docId, 0], [docId, Infinity]));
+      t.objectStore('pictures').delete(docId);
     });
+  }
+
+  // 描き上がった絵の控え { docId, marks（絵に関わる操作の数）, width, height, layers: { レイヤー id: PNG } }
+  function putPicture(pic) {
+    return tx(['pictures'], 'readwrite', (t) => { t.objectStore('pictures').put(pic); });
+  }
+
+  async function getPicture(docId) {
+    const db = await open();
+    return wrap(db.transaction('pictures').objectStore('pictures').get(docId));
   }
 
   // 書き込みを直列化するキュー（seq の順序を保証する）
@@ -94,5 +111,5 @@ TL.storage = (() => {
     };
   }
 
-  return { open, listDocs, getDoc, putDoc, appendEvents, loadEvents, deleteDoc, writer };
+  return { open, listDocs, getDoc, putDoc, appendEvents, loadEvents, deleteDoc, putPicture, getPicture, writer };
 })();

@@ -43,7 +43,7 @@ TL.timelapse = (() => {
       tau += dur;
       prevEnd = (ev.t || 0) + dur;
     }
-    return { items, total: tau, sessions, events: src, moved };
+    return { items, total: tau, sessions, events: src, moved, from: events.length };
   }
 
   // 描かれた範囲（消したものも含めて全ストロークの外接矩形）
@@ -63,27 +63,47 @@ TL.timelapse = (() => {
   }
 
   // 任意の時刻の絵を作るレンダラ。前に進むときは差分だけ適用、戻るときは最初から再生し直す。
+  // done：時間軸を作ったときの作品のエンジン。最後の場面は、全部描き直す代わりにその絵を写して作る
+  //       （線の多い作品だと、描き直しには何秒もかかる）
   class Renderer {
-    constructor(timeline) {
+    constructor(timeline, { done = null } = {}) {
       this.tl = timeline;
+      this.done = done;
+      this.keep = TL.Engine.undoTargets(timeline.items.map((it) => it.ev));
       this.reset();
     }
     reset() {
-      this.engine = new TL.Engine();
+      this.engine = new TL.Engine({ keep: this.keep });
       this.idx = 0;
+      this.paint = null;
       this.pending = null;
       this.cur = null;
       this.lastBox = null;
     }
-    seek(T) {
+    // deadline：この時刻（performance.now()）を過ぎたら途中でやめて false を返す。続きは次に呼んだときに描く
+    seek(T, deadline = Infinity) {
       const items = this.tl.items;
       if (this.idx > 0) {
         const last = items[this.idx - 1];
         if (last.start + last.dur > T && this.idx > 1) this.reset();
       }
+      if (T >= this.tl.total && this.idx < items.length - 1 && this._adopt()) return true;
+      // 先が長いとき（前に戻して最初からやり直すときなど）は、記録だけ先に進めて、
+      // 絵はあとでレイヤーごとに一度だけ描く。取り消しや移動のたびに全部描き直さずに済む
+      let j = this.idx;
+      while (j < items.length && items[j].start + items[j].dur <= T) j++;
+      if (j - this.idx > 30) {
+        const e = this.engine;
+        e.render = false;
+        for (; this.idx < j; this.idx++) e.apply(items[this.idx].ev);
+        e.startRender();
+        this.paint = { layers: [...e.layers.values()], li: 0, list: null, i: 0 };
+      }
+      if (this.paint && !this._paint(deadline)) { this.pending = null; this.cur = null; return false; }
       while (this.idx < items.length && items[this.idx].start + items[this.idx].dur <= T) {
         this.engine.apply(items[this.idx].ev);
         this.idx++;
+        if (performance.now() > deadline) { this.pending = null; this.cur = null; return false; }
       }
       this.pending = null;
       this.cur = null;
@@ -93,6 +113,46 @@ TL.timelapse = (() => {
       if (it && TL.isMark(it.ev) && it.start <= T && this.engine.width) {
         this._preparePending(it.ev, TL.brushes.progress(it.ev, T - it.start));
       }
+      return true;
+    }
+    // 記録だけ進めたあとの絵を、レイヤーごとに描く。deadline を過ぎたら途中でやめて false（続きは次に）
+    _paint(deadline) {
+      const p = this.paint, e = this.engine;
+      while (p.li < p.layers.length) {
+        const L = p.layers[p.li];
+        if (!p.list) {
+          e._dropSnaps(L);
+          L.canvas.getContext('2d').clearRect(0, 0, e.width, e.height);
+          p.list = TL.Engine.liveItems(L).map(TL.Engine.shown);
+          p.i = 0;
+        }
+        while (p.i < p.list.length) {
+          TL.brushes.drawStroke(L.canvas, e.scratch, p.list[p.i++]);
+          if (performance.now() > deadline) return false;
+        }
+        p.list = null;
+        p.li++;
+      }
+      this.paint = null;
+      return true;
+    }
+    // 最後の場面を、作品のいまの絵を写して作る。時間軸を作ったあとに描き足されていたら使えない
+    _adopt() {
+      const src = this.done;
+      if (!src || src.events.length !== this.tl.from || !src.width) return false;
+      const e = TL.Engine.replay(this.tl.items.map((it) => it.ev), { render: false });
+      if (e.width !== src.width || e.height !== src.height) return false;
+      e.render = true;
+      e.scratch = TL.makeCanvas(e.width, e.height, true);
+      for (const L of e.layers.values()) {
+        L.canvas = TL.makeCanvas(e.width, e.height);
+        const S = src.layers.get(L.id);
+        if (S?.canvas) L.canvas.getContext('2d').drawImage(S.canvas, 0, 0);
+      }
+      this.reset();
+      this.engine = e;
+      this.idx = this.tl.items.length;
+      return true;
     }
     // 描いている途中の線を、記録と同じ形の線として返す（拡大して描き直すとき用）
     partial() {

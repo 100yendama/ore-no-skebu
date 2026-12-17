@@ -93,7 +93,7 @@ TL.CanvasView = class CanvasView {
     const { s, x, y } = this.view, d = this.dpr;
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
-    if (!this.engine) return;
+    if (!this.engine || !this.canvas.width || !this.canvas.height) return; // 作品一覧に戻って隠れているとき
     const e = this.engine;
     // 紙の影
     ctx.setTransform(d, 0, 0, d, 0, 0);

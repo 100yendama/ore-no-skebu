@@ -28,8 +28,13 @@ TL.uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 TL.isMark = (ev) => ev.type === 'stroke' || ev.type === 'mesh' || ev.type === 'fill';
 
 TL.Engine = class Engine {
-  constructor({ render = true } = {}) {
+  static KEEP = 4;
+  // keep：取り消されることがわかっている線の id の Set（true なら全部の線）。その線を描く直前のレイヤーの絵を
+  //       取っておき、取り消したときに全部描き直さずにその絵へ戻す（線の多い作品だと描き直しは重い）。
+  //       続けて取り消せるよう、レイヤーごとに新しいほうから KEEP 枚まで積んでおく
+  constructor({ render = true, keep = null } = {}) {
     this.render = render;
+    this.keep = keep;
     this.width = 0; this.height = 0; this.bg = '#ffffff';
     this.layers = new Map();
     this.order = [];
@@ -44,7 +49,7 @@ TL.Engine = class Engine {
   canRedo() { return this.redoStack.length > 0; }
 
   _newLayer(id, name) {
-    const L = { id, name, visible: true, opacity: 1, items: [], canvas: null };
+    const L = { id, name, visible: true, opacity: 1, items: [], canvas: null, snaps: [], spare: [] };
     if (this.render) L.canvas = TL.makeCanvas(this.width, this.height);
     this.layers.set(id, L);
     return L;
@@ -112,7 +117,10 @@ TL.Engine = class Engine {
         const tailActive = L.items.slice(idx + 1).some((o) => o.active);
         if (this.render) {
           if (tailActive) this.rerender(L);
-          else TL.brushes.drawStroke(L.canvas, this.scratch, Engine.shown(op));
+          else {
+            this._keepBefore(L, op);
+            TL.brushes.drawStroke(L.canvas, this.scratch, Engine.shown(op));
+          }
         }
         return { layers: [L.id] };
       }
@@ -155,7 +163,16 @@ TL.Engine = class Engine {
       case 'fill':
       case 'layer-clear': {
         const L = this.layers.get(ev.layer);
-        if (L && this.render) this.rerender(L);
+        if (L && this.render) {
+          if (L.snaps.at(-1)?.op === op) { // 描く直前の絵が取ってあり、そのあとレイヤーは変わっていない
+            const { canvas } = L.snaps.pop();
+            const ctx = L.canvas.getContext('2d');
+            ctx.globalCompositeOperation = 'copy';
+            ctx.drawImage(canvas, 0, 0);
+            ctx.globalCompositeOperation = 'source-over';
+            L.spare.push(canvas);
+          } else this.rerender(L);
+        }
         return { layers: [ev.layer] };
       }
       case 'transform': return this._retransform(ev);
@@ -236,7 +253,35 @@ TL.Engine = class Engine {
   // 描くときに使う線（transform 済みの見た目があればそちら）
   static shown(op) { return op.view || op.ev; }
 
+  // 線を描き足す直前に、取り消しに備えてレイヤーの絵を取っておく。
+  // 取っておかない線を描いたら、それより前の絵には戻れないので捨てる（取り消しは新しい順にしか起きない）
+  _keepBefore(L, op) {
+    if (!(this.keep === true || this.keep?.has(op.ev.id))) { this._dropSnaps(L); return; }
+    let canvas = L.spare.pop();
+    if (!canvas || canvas.width !== this.width || canvas.height !== this.height) canvas = TL.makeCanvas(this.width, this.height);
+    const ctx = canvas.getContext('2d');
+    ctx.globalCompositeOperation = 'copy';
+    ctx.drawImage(L.canvas, 0, 0);
+    ctx.globalCompositeOperation = 'source-over';
+    L.snaps.push({ op, canvas });
+    if (L.snaps.length > Engine.KEEP) L.spare.push(L.snaps.shift().canvas);
+  }
+
+  _dropSnaps(L) {
+    for (const s of L.snaps) L.spare.push(s.canvas);
+    L.snaps.length = 0;
+    L.spare.length = Math.min(L.spare.length, Engine.KEEP);
+  }
+
+  // 取り消される線（undo の対象）の id。keep に渡す
+  static undoTargets(events) {
+    const ids = new Set();
+    for (const ev of events) if (ev.type === 'undo') ids.add(ev.target);
+    return ids;
+  }
+
   rerender(L) {
+    this._dropSnaps(L);
     const ctx = L.canvas.getContext('2d');
     ctx.clearRect(0, 0, this.width, this.height);
     for (const o of Engine.liveItems(L)) TL.brushes.drawStroke(L.canvas, this.scratch, Engine.shown(o));
@@ -323,9 +368,23 @@ TL.Engine = class Engine {
     return n;
   }
 
-  static replay(events, opts) {
-    const e = new Engine(opts);
+  // 描きながら1つずつ進めると、取り消しや移動のたびにレイヤーを全部描き直すことになり、線の多い作品では
+  // 開くのに何秒もかかる。先に記録だけ最後まで進め、残った線をレイヤーごとに一度だけ描く
+  static replay(events, opts = {}) {
+    const e = new Engine({ ...opts, render: false });
     for (const ev of events) e.apply(ev);
+    if (opts.render !== false) {
+      e.startRender();
+      for (const L of e.layers.values()) e.rerender(L);
+    }
     return e;
+  }
+
+  // 記録だけ進めたエンジンに描く先を用意する（中身は呼んだ側が rerender などで描く）
+  startRender() {
+    this.render = true;
+    if (!this.width) return;
+    if (!this.scratch) this.scratch = TL.makeCanvas(this.width, this.height, true);
+    for (const L of this.layers.values()) if (!L.canvas) L.canvas = TL.makeCanvas(this.width, this.height);
   }
 };

@@ -488,10 +488,19 @@
 
     async open(id) {
       notify('開いています…', 1500);
-      const doc = await TL.storage.getDoc(id);
-      const events = await TL.storage.loadEvents(id);
+      const [doc, events, pic] = await Promise.all([
+        TL.storage.getDoc(id), TL.storage.loadEvents(id), TL.storage.getPicture(id).catch(() => null),
+      ]);
       this.doc = doc;
-      this.engine = TL.Engine.replay(events);
+      clearTimeout(this._picTimer);
+      this._picBlobs = new Map(); this._picDirty = new Set();
+      this.engine = await this._fromPicture(events, pic);
+      if (this.engine) for (const [lid, b] of Object.entries(pic.layers)) this._picBlobs.set(lid, Promise.resolve(b));
+      else { // 控えがない・古いときは線から描き、次に速く開けるよう控えを作っておく
+        this.engine = TL.Engine.replay(events);
+        this.schedulePicture();
+      }
+      this.engine.keep = true; // これから描く線は、すぐ取り消しても全部描き直さずに済むようにしておく
       this.writer = TL.storage.writer(id, events.length);
       this.active = doc.activeLayer && this.engine.order.includes(doc.activeLayer) ? doc.activeLayer : this.engine.order.at(-1);
       $('#gallery').hidden = true;
@@ -508,11 +517,55 @@
       $('#toast').hidden = true;
     },
 
+    // ---- 開くのを速くするための絵の控え ----
+    // 線の多い作品は、線から描き直すと開くのに何秒もかかる。描き上がったレイヤーの絵を控えておき、
+    // 控えが最新なら（絵に関わる操作の数が同じなら）、線を描かずにその絵を貼る
+    async _fromPicture(events, pic) {
+      if (!pic || pic.marks !== marksOf(events)) return null;
+      try {
+        const e = TL.Engine.replay(events, { render: false });
+        const Ls = [...e.layers.values()];
+        if (e.width !== pic.width || e.height !== pic.height || Ls.some((L) => !pic.layers[L.id])) return null;
+        const bitmaps = await Promise.all(Ls.map((L) => createImageBitmap(pic.layers[L.id])));
+        e.startRender();
+        Ls.forEach((L, i) => { L.canvas.getContext('2d').drawImage(bitmaps[i], 0, 0); bitmaps[i].close(); });
+        return e;
+      } catch (err) {
+        console.warn('控えの絵を使えなかったので、線から描きます', err);
+        return null;
+      }
+    },
+    schedulePicture() {
+      clearTimeout(this._picTimer);
+      this._picTimer = setTimeout(() => this.savePicture(), 2000);
+    },
+    // 変わったレイヤーだけ PNG にし直して保存する。PNG にする時点の絵が控えになる（呼んだ瞬間の絵を写し取る）
+    savePicture() {
+      clearTimeout(this._picTimer);
+      const e = this.engine, docId = this.doc?.id;
+      if (!e || !docId) return this._picSaving;
+      const Ls = [...e.layers.values()];
+      if (!this._picDirty.size && Ls.every((L) => this._picBlobs.has(L.id))) return this._picSaving;
+      for (const L of Ls) {
+        if (this._picDirty.has(L.id) || !this._picBlobs.has(L.id)) this._picBlobs.set(L.id, new Promise((r) => L.canvas.toBlob(r, 'image/png')));
+      }
+      this._picDirty.clear();
+      const marks = marksOf(e.events), { width, height } = e;
+      const jobs = Ls.map((L) => this._picBlobs.get(L.id).then((b) => [L.id, b]));
+      // 前の保存より後に書くよう、順に並べる（古い控えで新しい控えを上書きしない）
+      this._picSaving = Promise.resolve(this._picSaving).then(() => Promise.all(jobs)).then((pairs) => {
+        if (pairs.some(([, b]) => !b)) throw new Error('レイヤーの絵を PNG にできませんでした');
+        return TL.storage.putPicture({ docId, marks, width, height, layers: Object.fromEntries(pairs) });
+      }).catch((err) => console.warn('控えの絵を保存できませんでした（次に開くときに線から描きます）', err));
+      return this._picSaving;
+    },
+
     async close() {
       this.scratch.close();
       timelapse.close(); // 閉じておかないと、次に開いた作品の上に前の作品のタイムラプスが残る
       if (!this.doc) return gallery.show();
       await this.writer.flush();
+      await this.savePicture();
       await this.saveMeta(true);
       this.doc = null; this.engine = null;
       gallery.show();
@@ -565,6 +618,7 @@
       if (!this.engine) return;
       const res = this.engine.apply(ev);
       this.writer.append(ev);
+      if (res.layers?.length) { for (const id of res.layers) this._picDirty.add(id); this.schedulePicture(); }
       if (TL.isMark(ev) && ev.color) this.noteColor(ev.color);
       if (this.writer.error) notify('保存に失敗しています。ブラウザのストレージ容量を確認してください。', 8000);
       this.fixActive();
@@ -873,6 +927,9 @@
     };
   };
 
+  // 絵に関わる操作の数（画面の様子の記録は絵を変えないので数えない）。絵の控えが最新かどうかの目印
+  const marksOf = (events) => { let n = 0; for (const ev of events) if (ev.type !== 'screen') n++; return n; };
+
   // ---------------------------------------------------------------- タイムラプス
   const timelapse = {
     playing: false, head: 0, tl: null, renderer: null, rect: null,
@@ -902,9 +959,8 @@
       const total = TL.timelapse.build(editor.engine.events).total;
       // 既定の長さ：作業時間に応じて 15〜60 秒
       $('#tl-seconds').value = Math.round(Math.min(60, Math.max(15, total / 1000 / 40)));
+      this.head = Infinity; // 最後の場面（できあがった絵）から見せる
       this.rebuild();
-      this.head = this.tl.total;
-      this.render();
       $('#tl-play').focus();
     },
 
@@ -920,7 +976,7 @@
       // 画面全体：道具欄・ズーム・試し書きも含めて、描いていたときの画面を描き直す
       this.screen = crop === 'screen';
       this.tl = TL.timelapse.build(editor.engine.events, { mode, screen: this.screen });
-      this.renderer = new TL.timelapse.Renderer(this.tl);
+      this.renderer = new TL.timelapse.Renderer(this.tl, { done: e });
       if (this.screen) {
         this.script = new TL.screen.Script(this.tl, { engine: e, doc: editor.doc, geo: TL.screen.measure() });
         this.painter = new TL.screen.Painter(this.script);
@@ -961,12 +1017,14 @@
       const cw = Math.max(1, Math.round(this.rect.w * k)), ch = Math.max(1, Math.round(this.rect.h * k));
       c.style.width = `${cw}px`; c.style.height = `${ch}px`;
       if (c.width !== Math.round(cw * dpr)) { c.width = Math.round(cw * dpr); c.height = Math.round(ch * dpr); }
-      if (this.screen) {
-        const incomplete = this.painter.frame(c, this.head, this.renderer, { deadline: performance.now() + 25 });
-        if (incomplete && !this.playing) requestAnimationFrame(() => this.render()); // 拡大した絵の描き直しの続き
-      } else {
-        this.renderer.seek(this.head);
-        this.renderer.draw(c, this.rect);
+      // 線の多い作品で前に戻すと、最初から描き直すので時間がかかる。固まらないよう少しずつ描き、
+      // 間に合わないあいだは前の画を残しておく（拡大した絵の描き直しも同じ）
+      const deadline = performance.now() + 25;
+      let incomplete;
+      if (this.screen) incomplete = this.painter.frame(c, this.head, this.renderer, { deadline });
+      else if ((incomplete = !this.renderer.seek(this.head, deadline)) === false) this.renderer.draw(c, this.rect);
+      if (incomplete && !this.playing && !this.again) {
+        this.again = requestAnimationFrame(() => { this.again = 0; this.render(); });
       }
       TL.timelapse.drawRibbon($('#ribbon-full'), this.tl, { playhead: this.head });
       const secs = +$('#tl-seconds').value || 30;
@@ -1042,7 +1100,7 @@
       editor.open(id);
     });
     window.addEventListener('beforeunload', () => { if (editor.doc) editor.saveMeta(); });
-    document.addEventListener('visibilitychange', () => { if (document.hidden && editor.doc) editor.saveMeta(); });
+    document.addEventListener('visibilitychange', () => { if (document.hidden && editor.doc) { editor.saveMeta(); editor.savePicture(); } });
     if (!window.indexedDB) { notify('このブラウザでは保存機能が使えません。', 10000); return; }
     await TL.storage.open();
     // 容量が逼迫してもブラウザに記録を消されないよう、永続化を求める

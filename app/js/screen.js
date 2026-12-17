@@ -314,8 +314,9 @@ TL.screen = (() => {
 
     // T の時刻の画面を out に描く。r：その時刻まで進める絵のレンダラ（timelapse.Renderer）
     // deadline：拡大した絵の描き直しを打ち切る時刻（再生中の見本で使う。書き出しでは打ち切らない）
+    // 絵がまだその時刻まで進んでいなければ何も描かずに true を返す（前の画を残しておき、続きは次に呼んだとき）
     frame(out, T, r, { deadline = Infinity } = {}) {
-      r.seek(T);
+      if (!r.seek(T, deadline)) return true;
       const S = this.S, g = this.g, c = g.c, ctx = out.getContext('2d');
       const v = S.viewAt(T), ui = S.uiAt(T), sc = S.scratchAt(T), e = r.engine;
       const Wd = out.width, Hd = out.height, W = v.W, H = v.H;
