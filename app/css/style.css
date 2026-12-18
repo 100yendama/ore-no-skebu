@@ -321,6 +321,24 @@ legend { color: var(--muted); margin-bottom: 6px; padding: 0; }
 .png-choice-sub { color: var(--muted); font-size: 12px; line-height: 1.5; }
 .dialog-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px; }
 
+/* 右上の ? ボタンと、ヘルプ */
+.help-btn {
+  width: 26px; height: 26px; padding: 0; flex: none; border-radius: 50%;
+  border: 1px solid var(--line); background: var(--panel); color: var(--muted); font-weight: 600; font-size: 13px; line-height: 1;
+}
+.help-btn:hover { color: var(--ink); border-color: var(--muted); }
+.topbar .help-btn { margin-left: 2px; }
+.gallery-actions { align-items: center; }
+#dlg-help { width: min(560px, 92vw); max-height: 86vh; overflow-y: auto; }
+.help h3 { margin: 18px 0 4px; font-size: 14px; }
+.help p, .help ul { margin: 0; line-height: 1.75; }
+.help ul { padding-left: 1.3em; }
+.help li + li { margin-top: 2px; }
+.help .dialog-actions { margin-top: 20px; }
+.help-foot { align-items: center; justify-content: space-between; }
+.help .help-author { color: var(--muted); font-size: 12px; }
+.help-author a { color: var(--accent); }
+
 .toast {
   position: fixed; left: 50%; bottom: 56px; transform: translateX(-50%); z-index: 20;
   background: var(--ink); color: #fff; padding: 9px 16px; border-radius: var(--radius-m);

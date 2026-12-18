@@ -90,7 +90,7 @@ TL.screen = (() => {
         bar: {
           back: rel(q('#btn-back'), bar), title: rel(q('#doc-title'), bar), name: rel(q('.topbar .app-name'), bar),
           undo: fromRight(q('#btn-undo'), bar), redo: fromRight(q('#btn-redo'), bar), zoom: fromRight(q('#zoom-label'), bar),
-          layers: fromRight(q('#btn-layers'), bar), png: fromRight(q('#btn-export-png'), bar), tl: fromRight(q('#btn-timelapse'), bar),
+          layers: fromRight(q('#btn-layers'), bar), png: fromRight(q('#btn-export-png'), bar), tl: fromRight(q('#btn-timelapse'), bar), help: fromRight(q('#btn-help'), bar),
           undoIcon: q('#btn-undo svg').innerHTML, redoIcon: q('#btn-redo svg').innerHTML,
         },
         rail: {
@@ -555,6 +555,10 @@ TL.screen = (() => {
       this.button(ctx, this.barR(g.bar.layers, true), 'レイヤー', { pressed: ui.layers });
       this.button(ctx, this.barR(g.bar.png, true), 'PNGで保存');
       this.button(ctx, this.barR(g.bar.tl, true), 'タイムラプス', { primary: true });
+      const h = this.barR(g.bar.help, true); // 右端の ? ボタン
+      ctx.beginPath(); ctx.arc(h.x + h.w / 2, h.y + h.h / 2, h.w / 2 - 0.5, 0, Math.PI * 2);
+      ctx.fillStyle = c.panel; ctx.fill(); ctx.lineWidth = 1; ctx.strokeStyle = c.line; ctx.stroke();
+      this.text(ctx, '?', h.x + h.w / 2, h.y + h.h / 2, { size: 13, weight: 600, color: c.muted, align: 'center' });
     }
 
     // ---- 道具欄 ----

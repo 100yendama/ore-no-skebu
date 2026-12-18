@@ -917,6 +917,7 @@
 
     onKey(e) {
       if ($('#editor').hidden || !this.engine) return;
+      if (document.querySelector('dialog[open]')) return; // ヘルプなどを開いている間は、描く道具のキーを効かせない
       if (/INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName) && document.activeElement.type !== 'range') return;
       if (!$('#timelapse').hidden) { if (e.key === 'Escape') timelapse.close(); if (e.code === 'Space') { e.preventDefault(); timelapse.togglePlay(); } return; }
       const mod = e.metaKey || e.ctrlKey;
@@ -1123,10 +1124,31 @@
   };
 
   // ---------------------------------------------------------------- 起動
+  // 画面のキーの書き方は Mac の表記で書いてある。Mac 以外（Windows など）では、そのキーボードにあるキーの名前に置き換える
+  const IS_MAC = navigator.userAgentData?.platform === 'macOS' || /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
+  const KEY_NAMES = [['⇧⌘Z', 'Ctrl+Shift+Z'], ['⌘+ ⌘-', 'Ctrl+プラス / Ctrl+マイナス'], ['⌘を', 'Ctrl を'], ['⌘', 'Ctrl+'], ['Option', 'Alt']];
+  const keyNames = (s) => KEY_NAMES.reduce((t, [a, b]) => t.split(a).join(b), s);
+  function localizeKeys(root = document.body) {
+    if (IS_MAC) return;
+    for (const el of root.querySelectorAll('[title]')) if (/⌘|Option/.test(el.title)) el.title = keyNames(el.title);
+    const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    for (let n; (n = walk.nextNode());) if (/⌘|Option/.test(n.nodeValue)) n.nodeValue = keyNames(n.nodeValue);
+  }
+
   async function boot() {
+    localizeKeys();
     editor.init();
     timelapse.init();
     $('#btn-new').onclick = () => newDocDialog();
+    const help = $('#dlg-help');
+    for (const b of document.querySelectorAll('.help-btn')) b.onclick = () => {
+      help.showModal();
+      help.scrollTop = 0; // いちばん下の「閉じる」に移動して先頭が隠れるので、先頭から見せる
+    };
+    help.addEventListener('click', (e) => { // 外側（暗いところ）を押しても閉じる
+      const r = help.getBoundingClientRect();
+      if (e.target === help && (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom)) help.close();
+    });
     $('#btn-import').onclick = () => $('#file-import').click();
     $('#file-import').addEventListener('change', (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) importProjectFile(f); });
     $('#new-form').addEventListener('submit', async (e) => {
