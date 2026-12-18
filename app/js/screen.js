@@ -117,7 +117,8 @@ TL.screen = (() => {
           lname: row ? rel(row.querySelector('.layer-name'), R(row)) : { x: 98, y: 10, w: 110, h: 20 },
           mark: row ? rel(row.querySelector('.layer-mark'), R(row)) : { x: 215, y: 12, w: 16, h: 16 },
           paperLine: fromBottom(q('.paper-row'), panel).y, paperLabel: fromBottom(q('#paper-label'), panel),
-          papers: [...document.querySelectorAll('#paper-colors .paper-btn')].map((b) => ({ c: b.dataset.color, ...fromBottom(b, panel) })),
+          papers: [...document.querySelectorAll('#paper-colors .paper-btn')].map((b) => ({ c: b.dataset.color, pen: !!b.dataset.pen, ...fromBottom(b, panel) })),
+          paperSep: q('#paper-colors .paper-sep') ? fromBottom(q('#paper-colors .paper-sep'), panel) : null,
           opLine: fromBottom(q('.layer-opacity'), panel).y,
           opLabel: fromBottom(q('#layer-opacity-label'), panel), opInput: fromBottom(q('#layer-opacity'), panel),
           actions: ['layer-add', 'layer-up', 'layer-down', 'layer-clear', 'layer-del'].map((id) => ({ id, label: q('#' + id).textContent, ...fromBottom(q('#' + id), panel) })),
@@ -421,7 +422,7 @@ TL.screen = (() => {
           const n = g.panel.lname; return [r.x + n.x + Math.min(n.w / 2, 40), r.y + r.h / 2];
         }
         case 'layer-opacity': { const inp = this.panelR(g.panel.opInput, true); return [this.knobX(inp, tg.value), inp.y + inp.h / 2]; }
-        case 'paper': { const b = g.panel.papers.find((x) => x.c === tg.c) || g.panel.papers[0]; return b ? c(this.panelR(b, true)) : c(this.panelR(g.panel.paperLabel, true)); }
+        case 'paper': { const b = g.panel.papers.find((x) => !x.pen && x.c === tg.c) || g.panel.papers.find((x) => x.pen) || g.panel.papers[0]; return b ? c(this.panelR(b, true)) : c(this.panelR(g.panel.paperLabel, true)); }
         default: { const a = g.panel.actions.find((x) => x.id === tg.ui); return a && c(this.panelR(a, true)); }
       }
     }
@@ -682,7 +683,15 @@ TL.screen = (() => {
       // 紙の色（その時点の紙の色を押した状態で）
       const pl = this.panelR(P.paperLabel, true), bg = (e.bg || '#ffffff').toLowerCase();
       this.text(ctx, '紙の色', pl.x, pl.y + pl.h / 2, { size: 12, color: c.muted });
-      for (const b of P.papers) this.swatch(ctx, this.panelR(b, true), b.c, b.c === bg);
+      const fixed = P.papers.some((b) => !b.pen && b.c === bg), pen = (ui.color || '#1d1f22').toLowerCase();
+      for (const b of P.papers) {
+        const r = this.panelR(b, true);
+        if (!b.pen) { this.swatch(ctx, r, b.c, b.c === bg); continue; }
+        this.swatch(ctx, r, pen, !fixed && pen === bg); // 最後の丸は、その時点のペンの色
+        const n = parseInt(pen.slice(1), 16), l = 0.299 * (n >> 16) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255);
+        drawIcon(ctx, TL.ui.ICONS.pencil, r.x + r.w / 2 - 6.5, r.y + r.h / 2 - 6.5, 13, l > 150 ? '#22262a' : '#ffffff');
+      }
+      if (P.paperSep) { const s = this.panelR(P.paperSep, true); ctx.fillStyle = c.line; ctx.fillRect(s.x, s.y, s.w, s.h); }
       this.hline(ctx, p.x, p.x + p.w, p.y + p.h + P.opLine);
       const AL = e.layers.get(active), lab = this.panelR(P.opLabel, true);
       this.text(ctx, AL ? `「${AL.name}」の濃さ` : 'レイヤーの濃さ', lab.x, lab.y + lab.h / 2, { size: 12, color: c.muted });

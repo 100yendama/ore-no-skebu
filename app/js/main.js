@@ -168,6 +168,11 @@
     { label: '縦長 1440 × 1920', w: () => 1440, h: () => 1920 },
     { label: 'A4 縦 2480 × 3508', w: () => 2480, h: () => 3508 },
   ];
+  // 色の上に重ねる印の色（明るい色には濃い印、暗い色には白い印）
+  const inkOn = (hex) => {
+    const n = parseInt(hex.slice(1), 16), l = 0.299 * (n >> 16) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255);
+    return l > 150 ? '#22262a' : '#ffffff';
+  };
   const PAPERS = [
     { label: '白', color: '#ffffff' }, { label: 'クリーム', color: '#f6f1e4' },
     { label: 'グレー', color: '#e6e9ec' }, { label: '黒', color: '#1d1f22' },
@@ -509,6 +514,7 @@
       $('#stabilizer-value').textContent = stabLabel(this.stabUI);
       this.drawStrokePreview();
       $('#current-color').style.background = this.tool.color;
+      this.renderPaper();
       this.noteUI?.();
     },
 
@@ -759,14 +765,23 @@
       this.noteUI?.();
     },
 
-    // 紙の色：レイヤー一覧の下に、新しい絵を作るときと同じ色を並べる。押すとその色にする（取り消せる）
+    // 紙の色：レイヤー一覧の下に、新しい絵を作るときと同じ色を並べる。押すとその色にする（取り消せる）。
+    // 最後の丸は左の道具欄でいま選んでいるペンの色で、ほかの色にしたいときは左で選んでからこれを押す
     renderPaper() {
-      const bg = this.engine.bg.toLowerCase();
+      if (!this.engine) return;
+      const bg = this.engine.bg.toLowerCase(), pen = this.tool.color.toLowerCase();
+      const fixed = PAPERS.some((p) => p.color === bg);
+      const set = (c) => { if (this.engine.bg.toLowerCase() !== c) this.commit({ type: 'paper', id: TL.uid(), t: Date.now(), color: c }); };
+      const penBtn = el('button', {
+        class: 'paper-btn paper-pen', type: 'button', style: `background:${pen};color:${inkOn(pen)}`, 'data-color': pen, 'data-pen': '1',
+        title: '紙を、左で選んでいるペンの色にする', 'aria-label': '紙を、左で選んでいるペンの色にする', 'aria-pressed': String(!fixed && pen === bg),
+        onclick: () => set(this.tool.color.toLowerCase()),
+      }, [icon('pencil')]);
       $('#paper-colors').replaceChildren(...PAPERS.map((p) => el('button', {
         class: 'paper-btn', type: 'button', style: `background:${p.color}`, 'data-color': p.color,
         title: `紙を${p.label}にする`, 'aria-label': `紙を${p.label}にする`, 'aria-pressed': String(p.color === bg),
-        onclick: () => { if (this.engine.bg.toLowerCase() !== p.color) this.commit({ type: 'paper', id: TL.uid(), t: Date.now(), color: p.color }); },
-      })));
+        onclick: () => set(p.color),
+      })), el('span', { class: 'paper-sep', 'aria-hidden': 'true' }), penBtn);
     },
 
     // ---- レイヤーをドラッグで並べ替える ----

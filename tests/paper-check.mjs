@@ -1,5 +1,5 @@
 // 紙の色をあとから変える確認：レイヤー欄の色を押すと変わる・取り消し／やり直し・開き直しても同じ（控えの絵からも）・
-// 作品一覧のカード・タイムラプス（変えた時点から色が変わる）・画面全体のタイムラプスにも紙の色の欄が出る
+// 左で選んだペンの色にもできる・作品一覧のカード・タイムラプス（変えた時点から色が変わる）・画面全体のタイムラプスにも紙の色の欄が出る
 import { chromium } from 'playwright-core';
 import { pathToFileURL } from 'node:url';
 const browser = await chromium.launch({ executablePath: '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', headless: true });
@@ -26,7 +26,7 @@ const shown = () => page.evaluate(() => {
 const frame = async () => { await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))); };
 
 if (await page.isHidden('#layer-list')) await page.click('#btn-layers');
-check('紙の色が4つ並び、白を押した状態', (await page.$$('#paper-colors .paper-btn')).length === 4 && (await pressed())[0] === '#ffffff');
+check('紙の色が4つとペンの色が並び、白を押した状態', (await page.$$('#paper-colors .paper-btn')).length === 5 && (await page.$$('#paper-colors .paper-pen')).length === 1 && (await pressed())[0] === '#ffffff');
 // 線を1本描いてから紙の色を変える（タイムラプスで、変えた時点がわかるように）
 const st = await page.$eval('#stage', (n) => { const r = n.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; });
 await page.mouse.move(st[0] - 80, st[1]); await page.mouse.down(); await page.mouse.move(st[0] + 80, st[1], { steps: 10 }); await page.mouse.up();
@@ -44,6 +44,16 @@ await page.click('#btn-undo'); await frame();
 check('もう一度取り消すと白に戻る', await bg() === '#ffffff' && await shown() === 'ffffff');
 await page.click('#btn-redo'); await frame();
 check('やり直すとクリーム', await bg() === CREAM);
+// 左のパレットで選んだ色を紙にする
+const BLUE = '#3f8fc4';
+await page.click(`#swatches .swatch[data-color="${BLUE}"]`);
+const penColor = await page.$eval('#paper-colors .paper-pen', (b) => b.dataset.color);
+check('ペンの色の丸が、左で選んだ色になる', penColor === BLUE, penColor);
+await page.click('#paper-colors .paper-pen'); await frame();
+check('ペンの色の丸を押すと、紙がその色になる', await bg() === BLUE && await shown() === BLUE.slice(1) && await page.$eval('#paper-colors .paper-pen', (b) => b.getAttribute('aria-pressed')) === 'true', await shown());
+await page.click('#btn-undo'); await frame();
+check('取り消すとクリームに戻る', await bg() === CREAM);
+await page.click(`#swatches .swatch[data-color="${BLACK}"]`);
 check('線は残っている', await page.evaluate(() => TL.app.editor.engine.activeStrokeCount()) === 1);
 
 // タイムラプス：線を描いている間は白、紙の色を変えたあとはクリーム
@@ -62,9 +72,9 @@ check('タイムラプス（残ったものだけ）も最後はクリーム', t
 const scr = await page.evaluate(() => {
   const g = TL.screen.measure(), ev = TL.app.editor.engine.events;
   const tl = TL.timelapse.build(ev, { screen: true }), S = new TL.screen.Script(tl, { engine: TL.app.editor.engine, doc: TL.app.editor.doc, geo: g });
-  return { papers: g.panel.papers.length, target: S.targets.some((t) => t.ui === 'paper') };
+  return { papers: g.panel.papers.length, pen: g.panel.papers.filter((b) => b.pen).length, target: S.targets.some((t) => t.ui === 'paper') };
 });
-check('画面全体のタイムラプス：紙の色の欄と、色を変える操作', scr.papers === 4 && scr.target, JSON.stringify(scr));
+check('画面全体のタイムラプス：紙の色の欄と、色を変える操作', scr.papers === 5 && scr.pen === 1 && scr.target, JSON.stringify(scr));
 
 // 開き直す：控えの絵が保存されるのを待ってから
 await page.evaluate(async () => { const ed = TL.app.editor; await ed.writer.flush(); await ed.savePicture(); await ed._picSaving; });
