@@ -20,6 +20,7 @@
 //                 元のレイヤーでその線に掛かっていた消しゴムも、写しを一緒に入れる（元の消しゴムは残す）。
 //                 下に入れるのは、消しゴムの写しが移す先の絵を削らないようにするため。
 //                 views はタイムラプスの「残ったものだけ」用で、写しの最終的な見た目
+//   paper        { id, color }   紙の色を変える。変える前の色は op.prev に覚えておき、取り消すとその色に戻す
 //   undo         { target }
 //   redo         { target }
 //   screen       { k: 'view' | 'ui' | 'scratch', ... }  画面の様子の記録（表示位置・道具・試し書き）。絵には影響しない。
@@ -137,6 +138,7 @@ TL.Engine = class Engine {
       case 'transform': return this._retransform(ev);
       case 'delete': return this._setTargets(ev, false);
       case 'relayer': return this._relayer(op, true);
+      case 'paper': op.prev = this.bg; this.bg = ev.color; return { paper: true };
       case 'layer-add': {
         const at = Math.max(0, Math.min(this.order.length, ev.index ?? this.order.length));
         this.order.splice(at, 0, ev.layer);
@@ -184,6 +186,7 @@ TL.Engine = class Engine {
       case 'transform': return this._retransform(ev);
       case 'delete': return this._setTargets(ev, true);
       case 'relayer': return this._relayer(op, false);
+      case 'paper': this.bg = op.prev; return { paper: true }; // 取り消しは新しいほうから順なので、前の色に戻せばよい
       case 'layer-add': {
         const i = this.order.indexOf(ev.layer);
         if (i >= 0) this.order.splice(i, 1);

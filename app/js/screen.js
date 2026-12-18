@@ -116,6 +116,8 @@ TL.screen = (() => {
           thumb: row ? rel(row.querySelector('.layer-thumb'), R(row)) : { x: 35, y: 4, w: 56, h: 32 },
           lname: row ? rel(row.querySelector('.layer-name'), R(row)) : { x: 98, y: 10, w: 110, h: 20 },
           mark: row ? rel(row.querySelector('.layer-mark'), R(row)) : { x: 215, y: 12, w: 16, h: 16 },
+          paperLine: fromBottom(q('.paper-row'), panel).y, paperLabel: fromBottom(q('#paper-label'), panel),
+          papers: [...document.querySelectorAll('#paper-colors .paper-btn')].map((b) => ({ c: b.dataset.color, ...fromBottom(b, panel) })),
           opLine: fromBottom(q('.layer-opacity'), panel).y,
           opLabel: fromBottom(q('#layer-opacity-label'), panel), opInput: fromBottom(q('#layer-opacity'), panel),
           actions: ['layer-add', 'layer-up', 'layer-down', 'layer-clear', 'layer-del'].map((id) => ({ id, label: q('#' + id).textContent, ...fromBottom(q('#' + id), panel) })),
@@ -222,6 +224,7 @@ TL.screen = (() => {
           this.targets.push({ start, kind: 'ui', ui: 'layer-add' });
         } else if (ev.type === 'layer-delete') this.targets.push({ start, kind: 'ui', ui: 'layer-del' });
         else if (ev.type === 'layer-clear') this.targets.push({ start, kind: 'ui', ui: 'layer-clear' });
+        else if (ev.type === 'paper') this.targets.push({ start, kind: 'ui', ui: 'paper', c: ev.color });
         else if (ev.type === 'layer-move') this.targets.push({ start, kind: 'ui', ui: 'row', layer: ev.layer });
         else if (ev.type === 'layer-props') {
           const p = ev.props;
@@ -418,6 +421,7 @@ TL.screen = (() => {
           const n = g.panel.lname; return [r.x + n.x + Math.min(n.w / 2, 40), r.y + r.h / 2];
         }
         case 'layer-opacity': { const inp = this.panelR(g.panel.opInput, true); return [this.knobX(inp, tg.value), inp.y + inp.h / 2]; }
+        case 'paper': { const b = g.panel.papers.find((x) => x.c === tg.c) || g.panel.papers[0]; return b ? c(this.panelR(b, true)) : c(this.panelR(g.panel.paperLabel, true)); }
         default: { const a = g.panel.actions.find((x) => x.id === tg.ui); return a && c(this.panelR(a, true)); }
       }
     }
@@ -646,7 +650,7 @@ TL.screen = (() => {
       ctx.fillStyle = c.panel; ctx.fillRect(p.x, p.y, p.w, p.h);
       this.vline(ctx, p.x, p.y, p.y + p.h);
       const order = [...e.order].reverse(), active = order.includes(ui.active) ? ui.active : e.order.at(-1);
-      const listBottom = p.y + p.h + P.opLine;
+      const listBottom = p.y + p.h + P.paperLine;
       ctx.save(); ctx.beginPath(); ctx.rect(p.x, p.y, p.w, listBottom - p.y); ctx.clip();
       order.forEach((id, i) => {
         const Lr = e.layers.get(id), r = this.rowR(i), sel = id === active;
@@ -675,6 +679,11 @@ TL.screen = (() => {
       });
       ctx.restore();
       this.hline(ctx, p.x, p.x + p.w, listBottom);
+      // 紙の色（その時点の紙の色を押した状態で）
+      const pl = this.panelR(P.paperLabel, true), bg = (e.bg || '#ffffff').toLowerCase();
+      this.text(ctx, '紙の色', pl.x, pl.y + pl.h / 2, { size: 12, color: c.muted });
+      for (const b of P.papers) this.swatch(ctx, this.panelR(b, true), b.c, b.c === bg);
+      this.hline(ctx, p.x, p.x + p.w, p.y + p.h + P.opLine);
       const AL = e.layers.get(active), lab = this.panelR(P.opLabel, true);
       this.text(ctx, AL ? `「${AL.name}」の濃さ` : 'レイヤーの濃さ', lab.x, lab.y + lab.h / 2, { size: 12, color: c.muted });
       this.slider(ctx, this.panelR(P.opInput, true), AL ? AL.opacity : 1, false);

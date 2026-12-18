@@ -531,9 +531,9 @@
       ]);
       this.doc = doc;
       clearTimeout(this._picTimer);
-      this._picBlobs = new Map(); this._picDirty = new Set();
+      this._picBlobs = new Map(); this._picDirty = new Set(); this._picMarks = -1;
       this.engine = await this._fromPicture(events, pic);
-      if (this.engine) for (const [lid, b] of Object.entries(pic.layers)) this._picBlobs.set(lid, Promise.resolve(b));
+      if (this.engine) { for (const [lid, b] of Object.entries(pic.layers)) this._picBlobs.set(lid, Promise.resolve(b)); this._picMarks = pic.marks; }
       else { // 控えがない・古いときは線から描き、次に速く開けるよう控えを作っておく
         this.engine = TL.Engine.replay(events);
         this.schedulePicture();
@@ -582,13 +582,15 @@
       clearTimeout(this._picTimer);
       const e = this.engine, docId = this.doc?.id;
       if (!e || !docId) return this._picSaving;
-      const Ls = [...e.layers.values()];
-      if (!this._picDirty.size && Ls.every((L) => this._picBlobs.has(L.id))) return this._picSaving;
+      const Ls = [...e.layers.values()], marks = marksOf(e.events);
+      // 紙の色を変えただけ（レイヤーの絵は同じ）でも、操作の数が変わるので控えを保存し直す
+      if (!this._picDirty.size && marks === this._picMarks && Ls.every((L) => this._picBlobs.has(L.id))) return this._picSaving;
       for (const L of Ls) {
         if (this._picDirty.has(L.id) || !this._picBlobs.has(L.id)) this._picBlobs.set(L.id, new Promise((r) => L.canvas.toBlob(r, 'image/png')));
       }
       this._picDirty.clear();
-      const marks = marksOf(e.events), { width, height } = e;
+      this._picMarks = marks;
+      const { width, height } = e;
       const jobs = Ls.map((L) => this._picBlobs.get(L.id).then((b) => [L.id, b]));
       // 前の保存より後に書くよう、順に並べる（古い控えで新しい控えを上書きしない）
       this._picSaving = Promise.resolve(this._picSaving).then(() => Promise.all(jobs)).then((pairs) => {
@@ -657,6 +659,7 @@
       const res = this.engine.apply(ev);
       this.writer.append(ev);
       if (res.layers?.length) { for (const id of res.layers) this._picDirty.add(id); this.schedulePicture(); }
+      if (res.paper) { this.schedulePicture(); this.renderPaper(); this.drawStrokePreview(); if (this.scratch.isOpen) this.scratch.render(); }
       if (TL.isMark(ev) && ev.color) this.noteColor(ev.color);
       if (this.writer.error) notify('保存に失敗しています。ブラウザのストレージ容量を確認してください。', 8000);
       this.fixActive();
@@ -752,7 +755,18 @@
       const i = this.engine.order.indexOf(this.active);
       $('#layer-up').disabled = i >= this.engine.order.length - 1;
       $('#layer-down').disabled = i <= 0;
+      this.renderPaper();
       this.noteUI?.();
+    },
+
+    // 紙の色：レイヤー一覧の下に、新しい絵を作るときと同じ色を並べる。押すとその色にする（取り消せる）
+    renderPaper() {
+      const bg = this.engine.bg.toLowerCase();
+      $('#paper-colors').replaceChildren(...PAPERS.map((p) => el('button', {
+        class: 'paper-btn', type: 'button', style: `background:${p.color}`, 'data-color': p.color,
+        title: `紙を${p.label}にする`, 'aria-label': `紙を${p.label}にする`, 'aria-pressed': String(p.color === bg),
+        onclick: () => { if (this.engine.bg.toLowerCase() !== p.color) this.commit({ type: 'paper', id: TL.uid(), t: Date.now(), color: p.color }); },
+      })));
     },
 
     // ---- レイヤーをドラッグで並べ替える ----
@@ -850,7 +864,7 @@
       ctx.imageSmoothingQuality = 'high';
       e.composite(ctx);
       const thumb = await new Promise((res) => c.toBlob(res, 'image/png'));
-      Object.assign(this.doc, { updated: Date.now(), strokes: e.activeStrokeCount(), thumb, activeLayer: this.active });
+      Object.assign(this.doc, { updated: Date.now(), strokes: e.activeStrokeCount(), thumb, activeLayer: this.active, bg: e.bg });
       await TL.storage.putDoc({ ...this.doc });
       if (final) await this.writer.flush();
     },
