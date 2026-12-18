@@ -334,4 +334,16 @@ legend { color: var(--muted); margin-bottom: 6px; padding: 0; }
   .doc-title { width: 10em; }
   #btn-export-png { display: none; }
 }
+/* スマホ（指で操作する、短い辺が 600px 未満の画面）では、アプリの代わりに案内だけを出す */
+.no-phone { display: none; }
+@media (pointer: coarse) and (max-width: 599px), (pointer: coarse) and (max-height: 599px) {
+  .no-phone {
+    position: fixed; inset: 0; z-index: 100; display: flex; flex-direction: column; align-items: center; justify-content: center;
+    gap: 6px; padding: 32px; background: var(--desk); text-align: center;
+  }
+  .no-phone .app-name { font-size: 30px; margin-bottom: 18px; }
+  .no-phone p { margin: 0; max-width: 22em; color: var(--muted); line-height: 1.7; word-break: keep-all; overflow-wrap: anywhere; text-wrap: balance; }
+  .no-phone .no-phone-lead { font-size: 17px; font-weight: 600; color: var(--ink); }
+  body > :not(.no-phone) { display: none !important; }
+}
 @media (prefers-reduced-motion: reduce) { * { scroll-behavior: auto !important; } }

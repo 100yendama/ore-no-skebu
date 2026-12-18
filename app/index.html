@@ -8,6 +8,14 @@
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
 </head>
 <body>
+  <!-- スマホでは使えないことを伝える（画面が狭くて描くところが見えないため。表示の切り替えは CSS だけで行う） -->
+  <div id="no-phone" class="no-phone" role="alert">
+    <span class="app-name">俺のスケブ<svg viewBox="0 0 112 8" aria-hidden="true"><path d="M1 5.6C20 2.3 46 1.3 68 2.4c15 .8 29 .8 43-1.4C98 4.6 83 5.2 67 4.7 45 3.9 21 4.2 1 5.6z"/></svg></span>
+    <p class="no-phone-lead">スマホには対応していません</p>
+    <p>画面が狭いと、描くところが<wbr>道具欄に隠れてしまいます。</p>
+    <p>パソコンかタブレットで<wbr>開いてください。</p>
+  </div>
+
   <!-- 作品一覧 -->
   <section id="gallery" class="screen" hidden>
     <header class="gallery-head">
@@ -36,7 +44,7 @@
           <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 14l5-5-5-5"/><path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13"/></svg>
         </button>
       </div>
-      <button id="zoom-label" class="quiet zoom" title="全体を表示（⌘0）">100%</button>
+      <button id="zoom-label" class="quiet zoom" title="押すと全体を表示（⌘0）&#10;拡大・縮小：⌘を押しながらホイール／トラックパッドで2本指を広げる・狭める／⌘+ ⌘-&#10;表示を動かす：ホイール／右ボタンかスペースを押しながらドラッグ">100%</button>
       <button id="btn-layers" class="quiet" aria-pressed="true">レイヤー</button>
       <button id="btn-export-png" class="quiet">PNGで保存</button>
       <button id="btn-timelapse" class="primary">タイムラプス</button>

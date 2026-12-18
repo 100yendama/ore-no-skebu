@@ -2,6 +2,18 @@
 'use strict';
 window.TL = window.TL || {};
 
+// ⌘（Ctrl）＋ホイールの拡大縮小の量。トラックパッドのピンチは小さな値が細かく届くので、そのまま滑らかに伸び縮みさせる。
+// マウスのホイールは1目盛りで大きな値（Windows では 100 前後）が届くので、そのままだと1目盛りで何倍にも飛ぶ。
+// 大きな値が届いたら1目盛りとみなし、1目盛りあたり 1.2 倍にする
+const wheelZoom = {
+  factor(e) {
+    const d = e.deltaMode === 1 ? e.deltaY * 40 : e.deltaMode === 2 ? e.deltaY * 800 : e.deltaY;
+    if (Math.abs(d) < 40) return Math.exp(-d * 0.01);
+    const notches = Math.max(1, Math.round(Math.abs(d) / 100));
+    return Math.pow(1.2, -Math.sign(d) * notches);
+  },
+};
+
 TL.CanvasView = class CanvasView {
   constructor(container, host) {
     this.host = host; // { engine, tool(), activeLayer(), commit(ev), pickColor(hex), notify(msg) }
@@ -176,7 +188,7 @@ TL.CanvasView = class CanvasView {
     c.addEventListener('wheel', (e) => {
       e.preventDefault();
       const r = c.getBoundingClientRect();
-      if (e.ctrlKey || e.metaKey) this.zoomAt(Math.exp(-e.deltaY * 0.01), e.clientX - r.left, e.clientY - r.top);
+      if (e.ctrlKey || e.metaKey) this.zoomAt(wheelZoom.factor(e), e.clientX - r.left, e.clientY - r.top);
       else { this.view.x -= e.deltaX; this.view.y -= e.deltaY; this.redraw(); }
     }, { passive: false });
     c.addEventListener('contextmenu', (e) => e.preventDefault());

@@ -129,6 +129,19 @@ check('線が1500本あっても、動かしている間の画面更新は軽い
 await page.evaluate(() => { const v = TL.app.editor.view; v.zoomAt(0.25 / v.view.s); }); await frame();
 check('全体を見るときは、いつもの描き方に戻る', await page.evaluate(() => !TL.SharpLayers.wanted(TL.app.editor.view.view.s * TL.app.editor.view.dpr)));
 
+// ⌘＋ホイール：マウスは1目盛り 1.2 倍、トラックパッドのピンチは細かく滑らかに
+const wheel = (deltaY, deltaMode = 0) => page.evaluate(([deltaY, deltaMode]) => {
+  const v = TL.app.editor.view, s0 = v.view.s, r = v.canvas.getBoundingClientRect();
+  v.canvas.dispatchEvent(new WheelEvent('wheel', { deltaY, deltaMode, ctrlKey: true, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2, bubbles: true, cancelable: true }));
+  return v.view.s / s0;
+}, [deltaY, deltaMode]);
+const near = (a, b) => Math.abs(a - b) < 0.002;
+const down = await wheel(100), up = await wheel(-100), two = await wheel(-200), line = await wheel(3, 1), pinch = await wheel(2.5);
+check('マウスのホイール1目盛り（Windows は 100）で 1.2 倍ずつ', near(down, 1 / 1.2) && near(up, 1.2) && near(two, 1.44), `${down.toFixed(3)} / ${up.toFixed(3)} / 2目盛り ${two.toFixed(3)}`);
+check('行で届くホイールも1目盛り 1.2 倍', near(line, 1 / 1.2), line.toFixed(3));
+check('トラックパッドのピンチは今までどおり細かく伸び縮みする', near(pinch, Math.exp(-0.025)), pinch.toFixed(4));
+check('倍率の表示に、拡大縮小のしかたの説明がある', (await page.$eval('#zoom-label', (b) => b.title)).includes('ホイール'));
+
 check('エラーなし', errors.length === 0, errors.join(' | '));
 await browser.close();
 console.log(fail ? `\n${fail} FAIL` : '\nall ok');
