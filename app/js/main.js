@@ -1151,6 +1151,7 @@
     });
     $('#btn-import').onclick = () => $('#file-import').click();
     $('#file-import').addEventListener('change', (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) importProjectFile(f); });
+    $('#new-cancel').onclick = () => $('#dlg-new').close();
     $('#new-form').addEventListener('submit', async (e) => {
       if (e.submitter?.value !== 'create') return;
       const fd = new FormData(e.target);

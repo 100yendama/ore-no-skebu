@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<!-- OGP 画像（1200×630）の元。tools/make-ogp.mjs が開いて撮り、app/ogp.png にする。
+     絵は作者が描いた ogp.skebu。アプリのタイムラプスの処理で途中の3場面を描き、重ねてタイムラプスらしさを出す
+     （make-ogp.mjs が ogp.skebu の操作ログを window.OGP_EVENTS に入れてから開く） -->
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<link rel="stylesheet" href="../../app/css/style.css">
+<style>
+  html, body { width: 1200px; height: 630px; margin: 0; overflow: hidden; background: var(--desk); }
+  .wrap { position: relative; width: 1200px; height: 630px; }
+  .copy { position: absolute; left: 88px; top: 150px; width: 520px; }
+  .copy .app-name { font-size: 88px; letter-spacing: 0.04em; }
+  .lead { margin: 64px 0 0; font-size: 34px; font-weight: 700; line-height: 1.5; color: var(--ink); letter-spacing: 0.02em; }
+  .sub { margin: 18px 0 0; font-size: 22px; line-height: 1.6; color: var(--muted); }
+  .url { position: absolute; left: 90px; bottom: 54px; font-size: 18px; color: var(--muted); letter-spacing: 0.02em; }
+  .card { position: absolute; background: #fff; border-radius: 6px;
+          box-shadow: 3px 5px 0 rgba(30, 45, 60, 0.12), 0 10px 30px rgba(30, 45, 60, 0.12); }
+  .card canvas { display: block; width: 100%; height: 100%; border-radius: 6px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="copy">
+    <span class="app-name">俺のスケブ<svg viewBox="0 0 112 8" aria-hidden="true"><path d="M1 5.6C20 2.3 46 1.3 68 2.4c15 .8 29 .8 43-1.4C98 4.6 83 5.2 67 4.7 45 3.9 21 4.2 1 5.6z"/></svg></span>
+    <p class="lead">描いた過程が、<br>そのままタイムラプスになる。</p>
+    <p class="sub">マウスやタッチパッドで描く、<br>自分用のお絵かきアプリ</p>
+  </div>
+  <div class="url">100yendama.github.io/ore-no-skebu</div>
+  <div id="cards"></div>
+</div>
+<script src="../../app/js/brushes.js"></script>
+<script src="../../app/js/engine.js"></script>
+<script src="../../app/js/timelapse.js"></script>
+<script src="../../app/js/fileio.js"></script>
+<script>
+  const events = window.OGP_EVENTS.map(TL.fileio.decodeEvent); // 線の点はまとめた文字列で保存されているので戻す
+  const tl = TL.timelapse.build(events); // 書き出しの既定と同じ（描いて消した過程も含める）
+  const init = events[0];
+  // 3枚とも同じ範囲を写す。描いたところを紙の形（4:3）に広げる
+  const r = TL.timelapse.contentRect(tl, init.width, init.height, 0.08);
+  const W = 400, H = 300, k = Math.max(r.w / W, r.h / H);
+  const rect = { x: r.x + r.w / 2 - W * k / 2, y: r.y + r.h / 2 - H * k / 2, w: W * k, h: H * k };
+  const at = [0.165, 0.62, 1].map((f) => tl.total * f); // 3枚それぞれの時刻（輪郭だけ → ひげ・鼻・目まで → 色を塗って仕上がり）
+  // 進むほど紙を大きくして時間の流れを表す。重ねずに置いて、描き進んでいく様子が全部見えるようにする
+  const place = [[652, 106, 150, -4], [832, 42, 240, 2.5], [728, 254, 400, -1.5]]; // 左, 上, 幅, 傾き
+  const ren = new TL.timelapse.Renderer(tl);
+  const cards = document.getElementById('cards');
+  at.forEach((T, i) => {
+    const card = document.createElement('div'); card.className = 'card';
+    const [x, y, w, rot] = place[i];
+    card.style.left = x + 'px'; card.style.top = y + 'px'; card.style.transform = `rotate(${rot}deg)`;
+    card.style.width = w + 'px'; card.style.height = w * H / W + 'px';
+    const c = document.createElement('canvas'); c.width = W * 2; c.height = H * 2; // 2倍の細かさで描く
+    ren.seek(T); ren.draw(c, rect);
+    card.append(c); cards.append(card);
+  });
+  document.body.dataset.ready = '1';
+</script>
+</body>
+</html>
