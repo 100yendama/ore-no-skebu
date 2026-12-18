@@ -1,4 +1,5 @@
-// プロジェクトファイル（.tlsketch = gzip した JSON）の読み書きと、ダウンロード補助
+// プロジェクトファイル（.skebu = gzip した JSON）の読み書きと、ダウンロード補助。
+// 中の format は、名前を決める前の仮の名前 timelapse-sketch のまま（変えると読み書きの互換が崩れるため）
 'use strict';
 window.TL = window.TL || {};
 

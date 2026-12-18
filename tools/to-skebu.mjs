@@ -1,5 +1,5 @@
 // Chrome Canvas から抜き出した strokes.json を、「俺のスケブ」のプロジェクトファイルに変換する。
-//   node tools/to-tlsketch.mjs out/strokes.json out/作品名.tlsketch [作品名]
+//   node tools/to-skebu.mjs out/strokes.json out/作品名.skebu [作品名]
 //
 // 各ストロークは三角形メッシュ（mesh イベント）として取り込む。
 // 時刻は「消しゴムで分割された断片」を補正したもの（render.mjs と同じ方法）を使う。
@@ -10,7 +10,7 @@ const require = createRequire(import.meta.url);
 const draco3d = require('draco3d');
 
 const [src, dst, nameArg] = process.argv.slice(2);
-if (!src || !dst) { console.error('usage: node tools/to-tlsketch.mjs strokes.json out.tlsketch [name]'); process.exit(1); }
+if (!src || !dst) { console.error('usage: node tools/to-skebu.mjs strokes.json out.skebu [name]'); process.exit(1); }
 const doc = JSON.parse(fs.readFileSync(src));
 const B = doc.bounds;
 const W = Math.round(B.right - B.left), H = Math.round(B.top - B.bottom);

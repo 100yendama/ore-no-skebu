@@ -174,7 +174,8 @@ await step('プロジェクトファイルの書き出しと読み込み', async
   await page.click('#btn-back');
   await page.waitForSelector('#gallery:not([hidden])');
   const [dl] = await Promise.all([page.waitForEvent('download'), page.click('.card-actions button:first-child')]);
-  const p = OUT + 'project.tlsketch';
+  if (!dl.suggestedFilename().endsWith('.skebu')) throw new Error(`拡張子が .skebu ではない: ${dl.suggestedFilename()}`);
+  const p = OUT + 'project.skebu';
   await dl.saveAs(p);
   await page.setInputFiles('#file-import', p);
   await page.waitForSelector('#editor:not([hidden])');

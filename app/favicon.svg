@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <!-- 少し傾けたスケッチブック（リング綴じ）に、水色鉛筆（アプリ名の下線と同じ色）で入り・抜きのあるひと筆 -->
+  <g transform="rotate(-7 16 17)">
+    <rect x="5.6" y="7" width="22" height="22.5" rx="2.5" fill="#c7cfd6"/>
+    <rect x="4.2" y="5.6" width="22" height="22.5" rx="2.5" fill="#fff" stroke="#22262a" stroke-width="1.7"/>
+    <path d="M7.6 21.6c1.6-3.2 3.6-4.6 5.4-3.6 1.6.9 2.4 2.5 4.4 1.9 2.1-.7 3.2-3.3 5.6-5.4.4-.3.8.1.6.5-1.9 2.8-3.1 6.1-6 7-2.6.8-3.6-1.3-5-2-1.3-.6-2.6.4-3.9 2.3-.5.7-1.5.1-1.1-.7z" fill="#2f7fa8"/>
+    <path d="M9.2 3.4v4.6M13.2 3.4v4.6M17.2 3.4v4.6M21.2 3.4v4.6" fill="none" stroke="#22262a" stroke-width="1.7" stroke-linecap="round"/>
+  </g>
+</svg>

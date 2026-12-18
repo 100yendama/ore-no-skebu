@@ -52,7 +52,7 @@
 - 手ぶれ補正は常に効いています。細かい震えは、描く速さに合わせて自動で取ります。
   - 道具欄の「手ぶれ補正」で、ゆっくりしたゆらぎをどこまでならすか（弱め・ふつう・強め・最大）を変えられます。強くしても線の先の遅れは増えませんが、小さな丸みや角もゆるやかになります。描いている間は、線の先の少し後ろが整いながらついてきます。ペンと消しゴムに共通で、試し書きにも効きます。
 - 作品一覧の「コピーを作る」で、作品を制作過程の記録ごと複製できます。途中から別の描き方を試したいときに使えます。
-- 記録はブラウザごとに別々です。バックアップや別の PC への移動には、作品一覧の「ファイルに保存」（`.tlsketch`）と「ファイルから読み込む」を使ってください。
+- 記録はブラウザごとに別々です。バックアップや別の PC への移動には、作品一覧の「ファイルに保存」（`.skebu`）と「ファイルから読み込む」を使ってください。
 
 ### 操作
 
@@ -96,7 +96,7 @@ cp ~/Library/Application\ Support/Microsoft\ Edge/"Profile 2"/IndexedDB/https_ca
 # 2. ストロークを抽出
 python3 -I tools/extract.py data/latest.blob out/strokes.json
 # 3. プロジェクトファイルに変換し、アプリの「ファイルから読み込む」で開く
-node tools/to-tlsketch.mjs out/strokes.json out/作品.tlsketch "作品名"
+node tools/to-skebu.mjs out/strokes.json out/作品.skebu "作品名"
 ```
 
 変換せずにそのまま動画にする場合は `node tools/render.mjs out/strokes.json --video out/timelapse.mp4` を使います。

@@ -125,7 +125,7 @@
   async function exportProjectFile(d) {
     const events = await TL.storage.loadEvents(d.id);
     const blob = await TL.fileio.exportProject(d, events);
-    TL.fileio.download(blob, `${TL.fileio.safeName(d.name)}.tlsketch`);
+    TL.fileio.download(blob, `${TL.fileio.safeName(d.name)}.skebu`);
   }
 
   async function importProjectFile(file) {
