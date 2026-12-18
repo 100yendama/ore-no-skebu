@@ -310,7 +310,7 @@
       tools.append(el('button', { class: 'tool', 'data-tool': 'pen', title: 'ペン（1：なめらか　2：ざらざら　3：ふんわり）\nShift を押しながらカーソルを動かすと、クリックしなくても描けます', 'aria-label': 'ペン', onclick: () => this.setTool('pen') }, [icon('pen'), el('span', { class: 'tool-label', text: 'ペン' })]));
       tools.append(el('button', { class: 'tool', 'data-tool': 'eraser', title: '消しゴム（E）\nShift を押しながらカーソルを動かすと、クリックしなくても消せます', 'aria-label': '消しゴム', onclick: () => this.setTool('eraser') }, [icon('eraser'), el('span', { class: 'tool-label', text: '消しゴム' })]));
       tools.append(el('button', { class: 'tool', 'data-tool': 'fill', title: '塗りつぶし（F）：線で囲まれたところを押すと塗ります\n押したまま左右に動かすと、どのくらいのすき間まで閉じているとみなすかが変わります', 'aria-label': '塗りつぶし', onclick: () => this.setTool('fill') }, [icon('fill'), el('span', { class: 'tool-label', text: '塗りつぶし' })]));
-      tools.append(el('button', { class: 'tool', 'data-tool': 'select', title: '選択（S）：線をクリックするか囲んで選び、移動・拡大縮小・削除', 'aria-label': '選択', onclick: () => this.setTool('select') }, [icon('lasso'), el('span', { class: 'tool-label', text: '選択' })]));
+      tools.append(el('button', { class: 'tool', 'data-tool': 'select', title: '選択（S）：線をクリックするか囲んで選び、移動・拡大縮小・削除\nShift を押しながらカーソルを動かすと、クリックしなくても囲んだり動かしたりできます', 'aria-label': '選択', onclick: () => this.setTool('select') }, [icon('lasso'), el('span', { class: 'tool-label', text: '選択' })]));
       tools.append(el('button', { class: 'tool', 'data-tool': 'hand', title: '手のひら（スペースを押しながらでも移動できます）', 'aria-label': '手のひら', onclick: () => this.setTool('hand') }, [icon('hand'), el('span', { class: 'tool-label', text: '移動' })]));
 
       $('#textures').replaceChildren(...TEXTURES.map((t) => el('button', {

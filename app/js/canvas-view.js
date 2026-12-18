@@ -206,13 +206,27 @@ TL.CanvasView = class CanvasView {
       if (document.getElementById('timelapse')?.hidden === false) return;
       const p = this.lastPtr;
       if (this.stroke || this.pan || this.spaceDown || !this.hover || !p || p.pointerType !== 'mouse') return;
+      // 選択も同じように、押さずに囲んだり、枠やつまみを動かしたりできる。
+      // 押しただけでは始めず、少し動かしてから始める（⇧⌘Z のように Shift を先に押すキーで、選んだ線が外れないように）
+      if (this.host.tool().id === 'select') {
+        if (this.selPointer != null || this.fill) return;
+        const r = this.canvas.getBoundingClientRect();
+        this.selKey = { id: p.pointerId, x: p.clientX, y: p.clientY, doc: this.toDoc(p.clientX, p.clientY), px: p.clientX - r.left, py: p.clientY - r.top, started: false };
+        return;
+      }
       if (!this.host.tool().brush) return;
       const [x, y] = this.toDoc(p.clientX, p.clientY);
       this._startStroke({ ...p, byKey: true, timeStamp: performance.now() }, x, y);
       if (this.stroke) { this.stroke.byKey = true; this.redraw(); }
     });
-    window.addEventListener('keyup', (e) => { if (e.key === 'Shift' && this.stroke?.byKey) this._endKeyStroke(); });
-    window.addEventListener('blur', () => { if (this.stroke?.byKey) this._endKeyStroke(); });
+    window.addEventListener('keyup', (e) => {
+      if (e.key !== 'Shift') return;
+      if (this.stroke?.byKey) this._endKeyStroke();
+      if (this.selKey) this._endKeySelect(false);
+    });
+    // Shift を押したままほかのキーを押したら（⇧⌘Z など）、まだ動かしていない選択は始めない
+    window.addEventListener('keydown', (e) => { if (e.key !== 'Shift' && this.selKey && !this.selKey.started) this.selKey = null; });
+    window.addEventListener('blur', () => { if (this.stroke?.byKey) this._endKeyStroke(); if (this.selKey) this._endKeySelect(true); });
   }
 
   // Shift で描いた線を終える。押してすぐ離しただけ（動かしていない）なら点を残さない
@@ -223,8 +237,17 @@ TL.CanvasView = class CanvasView {
     this._endStroke({ clientX: p.clientX, clientY: p.clientY, timeStamp: performance.now() });
   }
 
+  // Shift で始めた選択を終える（離したところで、ボタンを離したのと同じにする）
+  _endKeySelect(cancelled) {
+    const k = this.selKey;
+    this.selKey = null;
+    if (!k?.started) return;
+    this.selPointer = null;
+    if (cancelled) this.sel.cancel(); else this.sel.up();
+  }
+
   _down(e) {
-    if (this.stroke?.byKey) return; // Shift で描いている途中のクリックは無視する
+    if (this.stroke?.byKey || this.selKey?.started) return; // Shift で描いて（選んで）いる途中のクリックは無視する
     if (e.pointerType === 'pen') this.penSeen = true;
     if (e.pointerType === 'touch') {
       this.touches.set(e.pointerId, [e.clientX, e.clientY]);
@@ -265,7 +288,14 @@ TL.CanvasView = class CanvasView {
     this.hover = e.pointerType === 'touch' ? null : this.toDoc(e.clientX, e.clientY);
     this.lastPtr = { pointerId: e.pointerId, pointerType: e.pointerType, clientX: e.clientX, clientY: e.clientY };
     if (this.fill?.id === e.pointerId) { this._dragFill(e); return; }
-    if (this.selPointer === e.pointerId) { this.sel.move(...this.hover || this.toDoc(e.clientX, e.clientY), e.shiftKey); return; }
+    const k = this.selKey;
+    if (k && !k.started && k.id === e.pointerId && Math.hypot(e.clientX - k.x, e.clientY - k.y) >= 4) {
+      k.started = true; // 押した位置でボタンを押したことにする
+      this.selPointer = e.pointerId;
+      this.sel.down(...k.doc, k.px, k.py);
+    }
+    // Shift で選んでいる間の Shift は「押している」の代わりなので、つまみの縦横比の解除には使わない
+    if (this.selPointer === e.pointerId) { this.sel.move(...this.hover || this.toDoc(e.clientX, e.clientY), e.shiftKey && !k?.started); return; }
     if (this.host.tool().id === 'fill' && !this.spaceDown) this.canvas.style.cursor = 'crosshair';
     if (this.host.tool().id === 'select' && !this.spaceDown) {
       const r = this.canvas.getBoundingClientRect();
@@ -291,6 +321,7 @@ TL.CanvasView = class CanvasView {
     if (this.pan && this.pan.id === e.pointerId) { this.pan = null; this.canvas.style.cursor = this.spaceDown ? 'grab' : ''; return; }
     if (this.fill?.id === e.pointerId) { if (cancelled) this.cancelFill(); else this._endFill(); return; }
     if (this.selPointer === e.pointerId) {
+      if (this.selKey?.started) return; // Shift を離すまで続ける
       this.selPointer = null;
       if (cancelled) this.sel.cancel(); else this.sel.up();
       return;
