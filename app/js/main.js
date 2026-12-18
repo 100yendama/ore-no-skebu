@@ -104,6 +104,12 @@
           ]),
           el('div', { class: 'card-actions' }, [
             el('button', { class: 'quiet', text: 'ファイルに保存', onclick: () => exportProjectFile(d) }),
+            el('button', { class: 'quiet', text: 'コピーを作る', title: '制作過程の記録ごと複製します', onclick: async () => {
+              const now = Date.now();
+              await TL.storage.copyDoc(d.id, { ...d, id: TL.uid(), name: `${d.name}のコピー`, created: now, updated: now });
+              notify(`「${d.name}のコピー」を作りました。`);
+              gallery.show();
+            } }),
             el('button', { class: 'quiet danger', text: '削除', onclick: async () => {
               if (!confirm(`「${d.name}」を削除します。制作過程の記録も消え、元に戻せません。`)) return;
               await TL.storage.deleteDoc(d.id);
@@ -377,18 +383,50 @@
       keep.addEventListener('change', () => { this.view.sel.keepWidth = keep.checked; localStorage.setItem('tl.keepWidth', keep.checked ? '1' : '0'); });
       const bar = el('div', { class: 'sel-bar', id: 'sel-bar', hidden: true }, [
         el('label', { class: 'sel-keep', title: 'オン：大きさを変えても線の太さはそのまま　オフ：線の太さも一緒に変わる' }, [keep, el('span', { text: '線の太さを変えない' })]),
+        el('button', { class: 'quiet', id: 'sel-move', text: '別のレイヤーへ', title: '選んだ線を別のレイヤーへ移す', 'aria-haspopup': 'menu', onclick: () => this.toggleMoveMenu() }),
         el('button', { class: 'quiet danger', id: 'sel-remove', text: '消す', title: '選んだ線を消す（Delete）', onclick: () => this.view.sel.remove() }),
         el('button', { class: 'quiet', text: '選択をやめる', onclick: () => this.view.sel.clear() }),
+        el('div', { class: 'sel-menu', id: 'sel-menu', role: 'menu', hidden: true }),
       ]);
       bar.addEventListener('pointerdown', (e) => e.stopPropagation());
       $('#stage').append(bar);
+      // 一覧の外を押したら閉じる
+      document.addEventListener('pointerdown', (e) => { if (!$('#sel-menu').hidden && !e.target.closest('#sel-bar')) this.toggleMoveMenu(false); });
+    },
+
+    // 「別のレイヤーへ」の一覧：上のレイヤーから順に、縮小図と名前を並べる。選んだ線があるレイヤーには「いまここ」
+    toggleMoveMenu(open = $('#sel-menu').hidden) {
+      const menu = $('#sel-menu'), btn = $('#sel-move');
+      btn.setAttribute('aria-expanded', String(open));
+      if (!open) { menu.hidden = true; return; }
+      const e = this.engine, here = this.view.sel.layers();
+      const tw = 40, th = Math.max(10, Math.round((tw * e.height) / e.width));
+      menu.replaceChildren(...[...e.order].reverse().map((id) => {
+        const L = e.layers.get(id), isHere = here.has(id) && here.size === 1;
+        const thumb = el('canvas', { width: tw * 2, height: th * 2, style: `width:${tw}px;height:${th}px` });
+        const c = thumb.getContext('2d');
+        c.fillStyle = e.bg || '#fff'; c.fillRect(0, 0, thumb.width, thumb.height);
+        c.imageSmoothingQuality = 'high';
+        c.drawImage(L.canvas, 0, 0, thumb.width, thumb.height);
+        return el('button', {
+          class: 'sel-menu-item', role: 'menuitem', disabled: isHere || null,
+          onclick: () => { this.toggleMoveMenu(false); this.view.sel.moveTo(id); },
+        }, [thumb, el('span', { class: 'sel-menu-name', text: L.name }), isHere ? el('span', { class: 'sel-menu-here', text: 'いまここ' }) : null].filter(Boolean));
+      }));
+      menu.hidden = false;
+      // 下に入らなければ上に開く
+      const st = $('#stage').getBoundingClientRect(), bb = $('#sel-bar').getBoundingClientRect();
+      menu.classList.toggle('up', bb.bottom + 4 + menu.offsetHeight > st.bottom - 4 && bb.top - st.top > bb.bottom - st.top - bb.height);
     },
 
     placeSelectionBar(sb) {
       const bar = $('#sel-bar');
       if (!bar) return;
-      if (!sb) { bar.hidden = true; return; }
+      if (!sb) { bar.hidden = true; $('#sel-menu').hidden = true; return; }
       bar.hidden = false;
+      const one = this.engine.order.length < 2;
+      $('#sel-move').disabled = one;
+      $('#sel-move').title = one ? 'レイヤーを追加すると、選んだ線を移せます' : '選んだ線を別のレイヤーへ移す';
       const st = $('#stage'), W = st.clientWidth, H = st.clientHeight;
       const bw = bar.offsetWidth, bh = bar.offsetHeight;
       let left = (sb[0] + sb[2]) / 2 - bw / 2, top = sb[3] + 12;

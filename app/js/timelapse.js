@@ -5,11 +5,14 @@ window.TL = window.TL || {};
 TL.timelapse = (() => {
   const SESSION_GAP = 10 * 60 * 1000; // これ以上手が止まったら別セッション扱い
 
+  // 別のレイヤーへ移した線は、移した先の写し（さらに移したならその先）が残っていれば残ったとみなす
+  const lives = (op) => { while (op && !op.active && op.movedTo) op = op.movedTo; return !!op?.active; };
+
   // 最終的に残った操作の id 集合（undo されたままの操作を除く）
   function finalState(events) {
     const e = TL.Engine.replay(events, { render: false });
     const ids = new Set();
-    for (const [id, op] of e.ops) if (op.active) ids.add(id);
+    for (const [id, op] of e.ops) if (lives(op)) ids.add(id);
     return { ids, engine: e };
   }
 
@@ -26,7 +29,14 @@ TL.timelapse = (() => {
         if (ev.type === 'undo' || ev.type === 'redo' || ev.type === 'transform' || ev.type === 'delete') return false;
         if (ev.id && !alive.has(ev.id)) return false;
         return true;
-      }).map((ev) => fin.ops.get(ev.id)?.view || ev);
+      }).map((ev) => {
+        // 移した線は、元のレイヤーに描いてから移す。写しは最終的な見た目にしておく（移したあとの移動は省くため）
+        if (ev.type === 'relayer') {
+          const moves = ev.moves.filter(([, nid]) => lives(fin.ops.get(nid)));
+          return { ...ev, moves, views: moves.map(([, nid]) => TL.Engine.shown(fin.ops.get(nid))) };
+        }
+        return fin.ops.get(ev.id)?.view || ev;
+      });
     }
     // 移動・拡大縮小後の位置も、描かれた範囲に含める
     const moved = [];

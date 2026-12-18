@@ -15,6 +15,11 @@
 //                 keepWidth なら線の太さはそのまま、そうでなければ太さも面積比の平方根で拡大縮小する。
 //                 元の線の記録は書き換えず、有効な transform を順に掛けた「見た目」（op.view）を描く。
 //   delete       { id, targets: [stroke/mesh/fill id] }   選んだ線を消す。元の線の記録は残る
+//   relayer      { id, to, moves: [[元の id, 新しい id], ...], views? }   選んだ線を別のレイヤーへ移す。
+//                 元の線は消し、いまの見た目の写しを新しい id で移す先のいちばん下（レイヤーの消去より後）に入れる。
+//                 元のレイヤーでその線に掛かっていた消しゴムも、写しを一緒に入れる（元の消しゴムは残す）。
+//                 下に入れるのは、消しゴムの写しが移す先の絵を削らないようにするため。
+//                 views はタイムラプスの「残ったものだけ」用で、写しの最終的な見た目
 //   undo         { target }
 //   redo         { target }
 //   screen       { k: 'view' | 'ui' | 'scratch', ... }  画面の様子の記録（表示位置・道具・試し書き）。絵には影響しない。
@@ -131,6 +136,7 @@ TL.Engine = class Engine {
       }
       case 'transform': return this._retransform(ev);
       case 'delete': return this._setTargets(ev, false);
+      case 'relayer': return this._relayer(op, true);
       case 'layer-add': {
         const at = Math.max(0, Math.min(this.order.length, ev.index ?? this.order.length));
         this.order.splice(at, 0, ev.layer);
@@ -177,6 +183,7 @@ TL.Engine = class Engine {
       }
       case 'transform': return this._retransform(ev);
       case 'delete': return this._setTargets(ev, true);
+      case 'relayer': return this._relayer(op, false);
       case 'layer-add': {
         const i = this.order.indexOf(ev.layer);
         if (i >= 0) this.order.splice(i, 1);
@@ -203,6 +210,35 @@ TL.Engine = class Engine {
       if (!t) continue;
       t.active = active;
       layers.add(t.ev.layer);
+    }
+    if (this.render) for (const id of layers) { const L = this.layers.get(id); if (L) this.rerender(L); }
+    return { layers: [...layers] };
+  }
+
+  // 線を別のレイヤーへ移す（on = false で元に戻す）。写しは最初に1回だけ作り、取り消し・やり直しでは有効・無効を切り替える
+  _relayer(op, on) {
+    const ev = op.ev, D = this.layers.get(ev.to);
+    if (!D) return {};
+    if (!op.made) {
+      op.made = [];
+      ev.moves.forEach(([src, nid], i) => {
+        const t = this.ops.get(src);
+        if (!t || !t.active) return;
+        const d = { ev: { ...(ev.views?.[i] || Engine.shown(t)), id: nid, layer: ev.to }, active: false, from: t, copy: !!TL.brushes.BRUSHES[t.ev.brush]?.erase };
+        this.ops.set(nid, d);
+        op.made.push(d);
+      });
+      let at = 0;
+      for (let i = D.items.length - 1; i >= 0; i--) if (D.items[i].active && D.items[i].ev.type === 'layer-clear') { at = i + 1; break; }
+      D.items.splice(at, 0, ...op.made);
+    }
+    const layers = new Set([ev.to]);
+    for (const d of op.made) {
+      d.active = on;
+      if (d.copy) continue; // 消しゴムは写すだけで、元も残す
+      d.from.active = !on;
+      d.from.movedTo = on ? d : null;
+      layers.add(d.from.ev.layer);
     }
     if (this.render) for (const id of layers) { const L = this.layers.get(id); if (L) this.rerender(L); }
     return { layers: [...layers] };

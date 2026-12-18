@@ -84,6 +84,18 @@ TL.storage = (() => {
     });
   }
 
+  // 作品を丸ごと複製する（制作過程の記録と絵の控えも）。1つのトランザクションで書くので、途中で止まっても半端なコピーは残らない
+  async function copyDoc(srcId, meta) {
+    const [events, pic] = await Promise.all([loadEvents(srcId), getPicture(srcId)]);
+    await tx(['docs', 'events', 'pictures'], 'readwrite', (t) => {
+      t.objectStore('docs').put(meta);
+      const s = t.objectStore('events');
+      events.forEach((ev, i) => s.put({ docId: meta.id, seq: i, ev }));
+      if (pic) t.objectStore('pictures').put({ ...pic, docId: meta.id });
+    });
+    return meta;
+  }
+
   // 描き上がった絵の控え { docId, marks（絵に関わる操作の数）, width, height, layers: { レイヤー id: PNG } }
   function putPicture(pic) {
     return tx(['pictures'], 'readwrite', (t) => { t.objectStore('pictures').put(pic); });
@@ -111,5 +123,5 @@ TL.storage = (() => {
     };
   }
 
-  return { open, listDocs, getDoc, putDoc, appendEvents, loadEvents, deleteDoc, putPicture, getPicture, writer };
+  return { open, listDocs, getDoc, putDoc, appendEvents, loadEvents, deleteDoc, copyDoc, putPicture, getPicture, writer };
 })();

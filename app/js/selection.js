@@ -4,6 +4,7 @@
 //   ・枠の中をドラッグ → 移動 / 四隅のつまみ → 縦横比を保って拡大縮小（Shift で自由に）/ 辺のつまみ → 縦か横だけ
 //   ・「線の太さを変えない」がオンなら座標だけを動かす。オフなら太さも一緒に拡大縮小する
 //   ・「消す」か Delete キー → 選んだ線を消す（delete 操作として記録する）
+//   ・「別のレイヤーへ」→ 選んだ線を、選んだレイヤーへ移す（relayer 操作として記録する）
 //   ・ドラッグを離すたびに transform 操作として記録する（取り消せる・タイムラプスに残る）
 'use strict';
 window.TL = window.TL || {};
@@ -416,6 +417,35 @@ TL.Selection = class Selection {
     if (targets.length) this.view.host.commit({ type: 'delete', id: TL.uid(), t: Date.now(), targets });
     return true;
   }
+
+  // 選んだ線を、レイヤー to へ移す。移したあとも、移した線を選んだままにする。
+  // 元のレイヤーでその線に掛かっていた消しゴムは、写しを一緒に移す（消した部分が出てこないように）
+  moveTo(to) {
+    if (!this.active || this.busy) return false;
+    const e = this.engine, erase = (o) => !!TL.brushes.BRUSHES[o.ev.brush]?.erase;
+    const sel = new Set(this.ops().filter((o) => o.ev.layer !== to && !erase(o)));
+    if (!sel.size || !e.layers.has(to)) return false;
+    const moves = [], ids = [];
+    for (const lid of e.order) { // 下のレイヤーから順に
+      const L = e.layers.get(lid), live = TL.Engine.liveItems(L);
+      const first = live.findIndex((o) => sel.has(o));
+      if (first < 0) continue;
+      const boxes = [];
+      for (let i = first; i < live.length; i++) {
+        const o = live[i], b = Selection.cachedBounds(TL.Engine.shown(o));
+        if (sel.has(o)) { const nid = TL.uid(); moves.push([o.ev.id, nid]); ids.push(nid); boxes.push(b); }
+        else if (erase(o) && boxes.some((a) => a[0] <= b[2] && b[0] <= a[2] && a[1] <= b[3] && b[1] <= a[3])) moves.push([o.ev.id, TL.uid()]);
+      }
+    }
+    this.clear();
+    this.view.host.commit({ type: 'relayer', id: TL.uid(), t: Date.now(), to, moves });
+    this._setIds(ids);
+    this.view.redraw();
+    return true;
+  }
+
+  // 選んだ線があるレイヤー（移す先の候補から外す・目印を付ける用）
+  layers() { return new Set(this.ops().map((o) => o.ev.layer)); }
 
   cancel() {
     this.press = null;
