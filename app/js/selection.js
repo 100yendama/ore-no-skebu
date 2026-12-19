@@ -5,6 +5,8 @@
 //   ・「線の太さを変えない」がオンなら座標だけを動かす。オフなら太さも一緒に拡大縮小する
 //   ・「消す」か Delete キー → 選んだ線を消す（delete 操作として記録する）
 //   ・「別のレイヤーへ」→ 選んだ線を、選んだレイヤーへ移す（relayer 操作として記録する）
+//   ・「今の設定にする」→ 選んだ線を、左で選んでいる質感・色・太さ・濃さで描いたことにする（restyle 操作として記録する）。
+//     何本も選んだときは、みな同じ描き方の線のときだけ使える
 //   ・ドラッグを離すたびに transform 操作として記録する（取り消せる・タイムラプスに残る）
 'use strict';
 window.TL = window.TL || {};
@@ -440,6 +442,38 @@ TL.Selection = class Selection {
     this.clear();
     this.view.host.commit({ type: 'relayer', id: TL.uid(), t: Date.now(), to, moves });
     this._setIds(ids);
+    this.view.redraw();
+    return true;
+  }
+
+  // ---- 描き方（質感・色・太さ・濃さ）を変える ----
+  // 描き方を比べるための文字列。塗りつぶしと取り込んだ線は色と濃さだけを持つ。消しゴムは null
+  static styleKey(v) {
+    if (TL.brushes.BRUSHES[v.brush]?.erase) return null;
+    const c = String(v.color || '').toLowerCase(), o = Math.round((v.opacity ?? 1) * 100);
+    if (v.poly) return `fill|${c}|${o}`;
+    if (v.tris) return `mesh|${c}|${o}`;
+    return `stroke|${v.brush}|${c}|${Math.round(v.size * 10)}|${o}`;
+  }
+
+  // 描き方を変えられるか。選んだ線（消しゴムを除く）がみな同じ描き方で、style にすると何かが変わるとき
+  //   { ok, reason: 'mixed' | 'same' | 'none' }
+  styleState(style) {
+    const vs = this.ops().map(TL.Engine.shown).filter((v) => Selection.styleKey(v));
+    if (!vs.length) return { ok: false, reason: 'none' };
+    const key = Selection.styleKey(vs[0]);
+    if (vs.some((v) => Selection.styleKey(v) !== key)) return { ok: false, reason: 'mixed' };
+    const after = TL.Engine.restyled({ ...vs[0], size: vs[0].pts ? style.size : vs[0].size }, style);
+    if (Selection.styleKey(after) === key) return { ok: false, reason: 'same', fill: !vs[0].pts };
+    return { ok: true, fill: !vs[0].pts };
+  }
+
+  // 選んだ線を style の描き方にする（restyle 操作として記録する）。選んだままにする
+  restyle(style) {
+    if (!this.active || this.busy || !this.styleState(style).ok) return false;
+    const targets = this.ops().filter((o) => Selection.styleKey(TL.Engine.shown(o))).map((o) => o.ev.id);
+    this.view.host.commit({ type: 'restyle', id: TL.uid(), t: Date.now(), targets, style: { ...style } });
+    this.sync();
     this.view.redraw();
     return true;
   }

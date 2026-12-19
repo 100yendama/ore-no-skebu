@@ -18,7 +18,7 @@ TL.timelapse = (() => {
 
   // mode: 'all'   = 描いて消した過程も含めて全部
   //       'final' = 最終的に残ったものだけ（undo された操作と undo/redo 自体を除く）。
-  //                 移動・拡大縮小した線は、最初から最終的な位置・大きさで描く
+  //                 移動・拡大縮小した線は、最初から最終的な位置・大きさで描く（描き方を変えた線も、最初から変えたあとの描き方で）
   // gapCap: 手が止まっていた時間をこの ms までに詰める
   // screen: 画面の様子の記録（ズーム・道具・試し書き）も時間軸に入れる（「画面全体」用）
   function build(events, { mode = 'all', gapCap = 600, screen = false } = {}) {
@@ -26,7 +26,7 @@ TL.timelapse = (() => {
     let src = screen ? events : events.filter((ev) => ev.type !== 'screen');
     if (mode === 'final') {
       src = src.filter((ev) => {
-        if (ev.type === 'undo' || ev.type === 'redo' || ev.type === 'transform' || ev.type === 'delete') return false;
+        if (ev.type === 'undo' || ev.type === 'redo' || ev.type === 'transform' || ev.type === 'restyle' || ev.type === 'delete') return false;
         if (ev.id && !alive.has(ev.id)) return false;
         return true;
       }).map((ev) => {

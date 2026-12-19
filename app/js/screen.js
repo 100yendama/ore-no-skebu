@@ -209,7 +209,7 @@ TL.screen = (() => {
           else if (ev.type === 'fill') this.targets.push({ start, kind: 'stage', p: [ev.poly[0], ev.poly[1]] });
         } else if (ev.type === 'undo' || ev.type === 'redo') {
           this.targets.push({ start, kind: 'ui', ui: ev.type });
-        } else if (ev.type === 'transform' || ev.type === 'delete') {
+        } else if (ev.type === 'transform' || ev.type === 'restyle' || ev.type === 'delete') {
           let b = [Infinity, Infinity, -Infinity, -Infinity];
           for (const id of ev.targets) {
             const m = marks.get(id), s = m && TL.brushes.strokeBounds(m);

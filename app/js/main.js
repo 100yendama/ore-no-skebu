@@ -388,6 +388,7 @@
       keep.addEventListener('change', () => { this.view.sel.keepWidth = keep.checked; localStorage.setItem('tl.keepWidth', keep.checked ? '1' : '0'); });
       const bar = el('div', { class: 'sel-bar', id: 'sel-bar', hidden: true }, [
         el('label', { class: 'sel-keep', title: 'オン：大きさを変えても線の太さはそのまま　オフ：線の太さも一緒に変わる' }, [keep, el('span', { text: '線の太さを変えない' })]),
+        el('button', { class: 'quiet sel-style', id: 'sel-style', onclick: () => this.view.sel.restyle(this.penStyle()) }, [el('span', { class: 'sel-style-dot', 'aria-hidden': 'true' }), el('span', { text: '今の設定にする' })]),
         el('button', { class: 'quiet', id: 'sel-move', text: '別のレイヤーへ', title: '選んだ線を別のレイヤーへ移す', 'aria-haspopup': 'menu', onclick: () => this.toggleMoveMenu() }),
         el('button', { class: 'quiet danger', id: 'sel-remove', text: '消す', title: '選んだ線を消す（Delete）', onclick: () => this.view.sel.remove() }),
         el('button', { class: 'quiet', text: '選択をやめる', onclick: () => this.view.sel.clear() }),
@@ -432,6 +433,7 @@
       const one = this.engine.order.length < 2;
       $('#sel-move').disabled = one;
       $('#sel-move').title = one ? 'レイヤーを追加すると、選んだ線を移せます' : '選んだ線を別のレイヤーへ移す';
+      this.syncStyleButton();
       const st = $('#stage'), W = st.clientWidth, H = st.clientHeight;
       const bw = bar.offsetWidth, bh = bar.offsetHeight;
       let left = (sb[0] + sb[2]) / 2 - bw / 2, top = sb[3] + 12;
@@ -439,6 +441,26 @@
       if (top < 8) top = Math.min(H - bh - 8, sb[3] - bh - 8); // 上にも入らなければ枠の内側下端
       left = Math.max(8, Math.min(W - bw - 8, left));
       bar.style.transform = `translate(${Math.round(left)}px, ${Math.round(top)}px)`;
+    },
+
+    // いま左で選んでいるペンの描き方（選択の道具のときも、ペンに持ち替えたら使う値）
+    penStyle() {
+      return { brush: this.texture, color: this.tool.color, size: this.prefs.draw.size, opacity: this.prefs.draw.opacity };
+    },
+
+    // 「今の設定にする」を押せるか。選択枠を描き直すたびに呼ばれるので、選択と設定が変わったときだけ調べ直す
+    syncStyleButton() {
+      const sel = this.view.sel, style = this.penStyle();
+      const key = `${this.engine.events.length}|${sel.ver}|${sel.ids.length}|${sel.ids[0]}|${JSON.stringify(style)}`;
+      if (key === this._styleKey) return;
+      this._styleKey = key;
+      const st = sel.styleState(style), btn = $('#sel-style');
+      btn.disabled = !st.ok;
+      btn.querySelector('.sel-style-dot').style.background = style.color;
+      btn.title = st.reason === 'mixed' ? '描いたときの色や太さがちがう線が混ざっているので、まとめては変えられません'
+        : st.reason === 'none' ? '消しゴムの跡は変えられません'
+        : st.reason === 'same' ? '左で選んでいる設定と同じです'
+        : st.fill ? '選んだ塗りを、左で選んでいる色・濃さにする' : '選んだ線を、左で選んでいる質感・色・太さ・濃さにする';
     },
 
     setColor(c) {

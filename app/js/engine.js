@@ -14,6 +14,9 @@
 //                 選んだ線の座標を x' = a x + c y + e, y' = b x + d y + f で動かす。
 //                 keepWidth なら線の太さはそのまま、そうでなければ太さも面積比の平方根で拡大縮小する。
 //                 元の線の記録は書き換えず、有効な transform を順に掛けた「見た目」（op.view）を描く。
+//   restyle      { id, targets: [stroke/mesh/fill id], style: {brush, color, size, opacity} }
+//                 選んだ線の描き方（質感・色・太さ・濃さ）を変える。transform と同じく元の記録は書き換えず、見た目に掛ける。
+//                 塗りつぶし・取り込んだ線は色と濃さだけを変える。太さは、それより前の拡大縮小に関係なくこの値にする
 //   delete       { id, targets: [stroke/mesh/fill id] }   選んだ線を消す。元の線の記録は残る
 //   relayer      { id, to, moves: [[元の id, 新しい id], ...], views? }   選んだ線を別のレイヤーへ移す。
 //                 元の線は消し、いまの見た目の写しを新しい id で移す先のいちばん下（レイヤーの消去より後）に入れる。
@@ -101,7 +104,7 @@ TL.Engine = class Engine {
         const L = this.layers.get(ev.layer);
         if (L && (TL.isMark(ev) || ev.type === 'layer-clear')) L.items.push(op);
         if (ev.type === 'layer-delete' || ev.type === 'layer-move') op.from = this.order.indexOf(ev.layer);
-        if (ev.type === 'transform') for (const tid of ev.targets) { const t = this.ops.get(tid); if (t) (t.xforms ||= []).push(op); }
+        if (ev.type === 'transform' || ev.type === 'restyle') for (const tid of ev.targets) { const t = this.ops.get(tid); if (t) (t.xforms ||= []).push(op); }
         this.undoStack.push(ev.id);
         this.redoStack.length = 0;
         return this._do(op, false);
@@ -135,7 +138,8 @@ TL.Engine = class Engine {
         if (L && this.render) this.rerender(L);
         return { layers: [ev.layer] };
       }
-      case 'transform': return this._retransform(ev);
+      case 'transform':
+      case 'restyle': return this._retransform(ev);
       case 'delete': return this._setTargets(ev, false);
       case 'relayer': return this._relayer(op, true);
       case 'paper': op.prev = this.bg; this.bg = ev.color; return { paper: true };
@@ -183,7 +187,8 @@ TL.Engine = class Engine {
         }
         return { layers: [ev.layer] };
       }
-      case 'transform': return this._retransform(ev);
+      case 'transform':
+      case 'restyle': return this._retransform(ev);
       case 'delete': return this._setTargets(ev, true);
       case 'relayer': return this._relayer(op, false);
       case 'paper': this.bg = op.prev; return { paper: true }; // 取り消しは新しいほうから順なので、前の色に戻せばよい
@@ -247,7 +252,7 @@ TL.Engine = class Engine {
     return { layers: [...layers] };
   }
 
-  // transform の有効・無効が変わったので、対象の線の見た目を作り直して再描画する
+  // transform・restyle の有効・無効が変わったので、対象の線の見た目を作り直して再描画する
   _retransform(ev) {
     const layers = new Set();
     for (const tid of ev.targets) {
@@ -260,7 +265,7 @@ TL.Engine = class Engine {
     return { layers: [...layers] };
   }
 
-  // 有効な transform を記録順に掛けた線（なければ元の線そのもの）
+  // 有効な transform・restyle を記録順に掛けた線（なければ元の線そのもの）
   static viewOf(op) {
     const xs = (op.xforms || []).filter((x) => x.active);
     if (!xs.length) return null;
@@ -271,8 +276,9 @@ TL.Engine = class Engine {
     const v = { ...ev };
     const src = ev.tris || ev.poly || ev.pts, stride = ev.pts ? 4 : 2;
     const out = new Float32Array(src);
-    let wk = 1, lk = 1;
+    let size = ev.size, lk = 1;
     for (const x of xevs) {
+      if (x.style) { Engine.restyled(v, x.style); if (ev.pts && x.style.size != null) size = x.style.size; continue; }
       const [a, b, c, d, e, f] = x.m;
       for (let i = 0; i < out.length; i += stride) {
         const px = out[i], py = out[i + 1];
@@ -281,11 +287,19 @@ TL.Engine = class Engine {
       }
       const k = Math.sqrt(Math.abs(a * d - b * c));
       lk *= k;
-      if (!x.keepWidth) wk *= k;
+      if (!x.keepWidth && size != null) size *= k;
     }
     if (ev.tris) v.tris = out; else if (ev.poly) v.poly = out; else v.pts = out;
-    if (ev.size != null) v.size = ev.size * wk;
+    if (size != null) v.size = size;
     if (ev.taper) v.taper = ev.taper.map((l) => l * lk); // 入り・抜きは線に沿った長さなので座標と一緒に伸び縮みする
+    return v;
+  }
+
+  // 描き方を変える（太さは transformed で扱う）。質感は手で引いた線だけ、色と濃さはどれも
+  static restyled(v, style) {
+    if (style.color) v.color = style.color;
+    if (style.opacity != null) v.opacity = style.opacity;
+    if (v.pts && style.brush) v.brush = style.brush;
     return v;
   }
 
