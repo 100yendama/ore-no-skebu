@@ -3,7 +3,7 @@
 //
 // 記録（操作ログの screen イベント。main.js と scratch.js が追記する。位置と大きさは画面 px）:
 //   { k: 'view', s, x, y, w, h, l, top, W, H }  表示倍率と位置、描くところの大きさ（w, h）と位置（l, top）、窓の大きさ（W, H）
-//   { k: 'ui', full?, tool?, tex?, color?, size?, opacity?, ti?, to?, stab?, active?, layers?, recent?, name? }
+//   { k: 'ui', full?, tool?, sel?, tex?, color?, size?, opacity?, ti?, to?, stab?, active?, layers?, recent?, name? }
 //        道具欄・レイヤー・題名のうち変わった項目だけ。full は作品を開いたときの全部入り（カーソルは動かさない）
 //   { k: 'scratch', op: 'open', x, y, w, h, px, py, pw, ph }  試し書きを開いた（紙の位置と大きさ、枠の位置と大きさ）
 //   { k: 'scratch', op: 'close' | 'clear' | 'undo' | 'redo' }
@@ -14,7 +14,7 @@
 window.TL = window.TL || {};
 
 TL.screen = (() => {
-  const UI0 = { tool: 'pen', tex: 'pencil', color: '#1d1f22', size: 4, opacity: 0.9, ti: 0, to: 0, stab: 50, active: null, layers: true, recent: '', name: '' };
+  const UI0 = { tool: 'pen', sel: 0, tex: 'pencil', color: '#1d1f22', size: 4, opacity: 0.9, ti: 0, to: 0, stab: 50, active: null, layers: true, recent: '', name: '' };
   const TEX_OF = { pen: 'pen', pencil: 'pencil', soft: 'soft', marker: 'pen', charcoal: 'pencil' }; // 昔のブラシはいまの質感に読み替える
   const same = (a, b) => a === b || (typeof a === 'number' && typeof b === 'number' && Math.abs(a - b) < 1e-6);
   const lerp = (a, b, u) => a + (b - a) * u;
@@ -581,8 +581,9 @@ TL.screen = (() => {
       for (const y of R.blocks) this.hline(ctx, L.rail.x + 8, L.rail.x + L.rail.w - 8, L.rail.y + y);
       // 線の見本
       const pv = this.railR(R.preview), f = L.f;
-      const brush = ui.tool === 'pen' ? ui.tex : ui.tool === 'eraser' ? 'eraser' : null;
-      const tool = { id: ui.tool, brush, color: ui.color, size: ui.size, opacity: ui.tool === 'eraser' ? 1 : ui.opacity, taper: [U.taperPx(ui.ti), U.taperPx(ui.to)] };
+      const styling = ui.tool === 'select' && !!ui.sel; // 選択中は、選んだ線に当てる質感・太さ・濃さを変えられる
+      const brush = ui.tool === 'pen' || styling ? ui.tex : ui.tool === 'eraser' ? 'eraser' : null;
+      const tool = { id: styling ? 'pen' : ui.tool, brush, color: ui.color, size: ui.size, opacity: ui.tool === 'eraser' ? 1 : ui.opacity, taper: [U.taperPx(ui.ti), U.taperPx(ui.to)] };
       const sw = Math.max(1, Math.round(pv.w * f)), sh = Math.max(1, Math.round(pv.h * f));
       const key = JSON.stringify([tool, L.v.s, sw, sh, this.e.bg]);
       if (key !== this.sampleKey) {
@@ -603,7 +604,7 @@ TL.screen = (() => {
       // 質感
       const texOff = ui.tool === 'eraser' || (!brush && ui.tool !== 'fill');
       for (const t of R.textures) {
-        const r = this.railR(t), on = ui.tool === 'pen' && ui.tex === t.id;
+        const r = this.railR(t), on = (ui.tool === 'pen' || styling) && ui.tex === t.id;
         ctx.save(); if (texOff) ctx.globalAlpha = 0.45;
         this.rrect(ctx, { x: r.x + 0.5, y: r.y + 0.5, w: r.w - 1, h: r.h - 1 }, 4, on ? c.accentSoft : c.panel, on ? c.accent : c.line);
         this.text(ctx, t.label, r.x + r.w / 2, r.y + r.h / 2, { size: 12, align: 'center', weight: on ? 600 : 400, color: on ? '#1d5f80' : c.ink });
@@ -614,9 +615,9 @@ TL.screen = (() => {
       const vals = {
         size: [U.sizeLabel(ui.size), !isBrush],
         opacity: [erase ? '—' : `${Math.round(ui.opacity * 100)}%`, (!isBrush || erase) && ui.tool !== 'fill'],
-        'taper-in': [erase ? '—' : U.taperLabel(U.taperPx(ui.ti)), !isBrush || erase],
-        'taper-out': [erase ? '—' : U.taperLabel(U.taperPx(ui.to)), !isBrush || erase],
-        stabilizer: [U.stabLabel(ui.stab), !isBrush],
+        'taper-in': [erase ? '—' : U.taperLabel(U.taperPx(ui.ti)), !isBrush || erase || styling],
+        'taper-out': [erase ? '—' : U.taperLabel(U.taperPx(ui.to)), !isBrush || erase || styling],
+        stabilizer: [U.stabLabel(ui.stab), !isBrush || styling],
       };
       for (const [id, s] of Object.entries(R.sliders)) {
         const [label, off] = vals[id], nm = this.railR(s.name), vl = this.railR(s.value);

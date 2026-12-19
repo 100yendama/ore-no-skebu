@@ -72,7 +72,7 @@ let [wx] = await handle('w');
 const target = wx + (ex - wx) * 0.7;
 await drag([[ex, ey], [ex - 20, ey], [target, ey]]);
 const s1 = await stat();
-const ev1 = await page.evaluate(() => TL.app.editor.engine.events.at(-1));
+const ev1 = await page.evaluate(() => TL.app.editor.engine.events.filter((x) => x.type !== 'screen').at(-1));
 console.log('縮めた後', s1.box, '線の太さ', s1.line);
 check('transform 操作として記録される', ev1.type === 'transform' && ev1.keepWidth === true && ev1.targets.length === 3);
 check('横幅が約 0.7 倍になる', Math.abs(s1.w / s0.w - 0.7) < 0.06, `${(s1.w / s0.w).toFixed(3)} 倍`);
@@ -85,7 +85,7 @@ let [sx, sy] = await handle('se');
 let [nx, ny] = await handle('nw');
 await drag([[sx, sy], [sx + 10, sy + 10], [nx + (sx - nx) * 1.3, ny + (sy - ny) * 1.3]]);
 const s2 = await stat();
-const ev2 = await page.evaluate(() => TL.app.editor.engine.events.at(-1));
+const ev2 = await page.evaluate(() => TL.app.editor.engine.events.filter((x) => x.type !== 'screen').at(-1));
 console.log('太さごと拡大', s2.box, '線の太さ', s2.line);
 check('太さも変える設定が記録される', ev2.type === 'transform' && ev2.keepWidth === false);
 check('縦横比を保って約 1.3 倍', Math.abs(s2.w / s1.w - 1.3) < 0.08 && Math.abs(s2.h / s1.h - 1.3) < 0.08, `${(s2.w / s1.w).toFixed(3)} / ${(s2.h / s1.h).toFixed(3)}`);
@@ -139,7 +139,7 @@ check('タイムラプス（全部）の最後が今の絵と同じ', tlr.all ==
 check('タイムラプス（完成図だけ）の最後も同じ・移動は最初から反映', tlr.fin === 0 && !tlr.finHasTransform, `差 ${tlr.fin}`);
 
 // 8) 選んだ線を消す
-const last = () => page.evaluate(() => TL.app.editor.engine.events.at(-1));
+const last = () => page.evaluate(() => TL.app.editor.engine.events.filter((e) => e.type !== 'screen').at(-1)); // 画面の様子の記録は除く
 const nSel = () => page.evaluate(() => TL.app.editor.view.sel.ids.length);
 const lassoFace = () => drag(circle(500, 480, 260, 0, Math.PI * 2, 60));
 // 顔の一部を消しゴムで消しておく（消しゴムの跡が残るかを見るため。離れた線も少し消す）
@@ -166,9 +166,9 @@ for (const key of ['Delete', 'Backspace']) {
   check(`${key} キーでも消える`, (await stat(null, 'gone')).diff === 0);
   await page.keyboard.press('Meta+z'); await page.waitForTimeout(80);
 }
-const nEv = await page.evaluate(() => TL.app.editor.engine.events.length);
+const nEv = await page.evaluate(() => TL.app.editor.engine.events.filter((x) => x.type !== 'screen').length);
 await page.keyboard.press('Delete');
-check('何も選んでいなければ Delete は何もしない', nEv === await page.evaluate(() => TL.app.editor.engine.events.length));
+check('何も選んでいなければ Delete は何もしない', nEv === await page.evaluate(() => TL.app.editor.engine.events.filter((x) => x.type !== 'screen').length));
 // 消しゴムの跡だけを囲んで消しても、消した部分は戻らない
 await drag(circle(1045, 420, 45, 0, Math.PI * 2, 40));
 const eraserSel = await nSel();

@@ -146,6 +146,33 @@ const fv = await page.evaluate(() => { const e = TL.app.editor.engine, f = e.eve
 check('塗りが赤になる', fv.color === RED && fv.opacity === 1 && !fv.brush, JSON.stringify({ c: fv.color, o: fv.opacity }));
 check('塗りの色が絵の上でも変わる', (await pix(1050, 420)).startsWith(RED), await pix(1050, 420));
 
+// 選んだまま左の設定を変える：C（青）を選び、色・質感・太さを変えても選択の道具のまま・選んだまま
+const GREEN = '#7fae4b';
+await page.keyboard.press('Escape');
+await click(600, 540); await frame();
+const state = () => page.evaluate(() => ({ tool: TL.app.editor.tool.id, n: TL.app.editor.view.sel.ids.length, size: document.querySelector('#size').disabled, opacity: document.querySelector('#opacity').disabled, tex: document.querySelector('.texture-btn').disabled, taper: document.querySelector('#taper-in').disabled, stab: document.querySelector('#stabilizer').disabled }));
+let s1 = await state();
+check('C を選ぶと、質感・太さ・濃さが変えられる（入り抜き・手ぶれ補正は変えられない）', s1.n === 1 && !s1.size && !s1.opacity && !s1.tex && s1.taper && s1.stab, JSON.stringify(s1));
+await color(GREEN);
+await page.keyboard.press('3');
+await setSlider('size', 30); await setSlider('opacity', 80);
+s1 = await state();
+check('色・質感・太さ・濃さを変えても、選択の道具のまま選んでいる', s1.tool === 'select' && s1.n === 1, JSON.stringify(s1));
+check('左の質感はふんわりが押された状態', await page.$eval('.texture-btn[data-texture=soft]', (b) => b.getAttribute('aria-pressed')) === 'true');
+check('ボタンの丸が緑になる', await page.$eval('#sel-style .sel-style-dot', (d) => getComputedStyle(d).backgroundColor) === 'rgb(127, 174, 75)');
+const pref2 = await page.evaluate(() => ({ ...TL.app.editor.prefs.draw }));
+await page.click('#sel-style'); await frame();
+const cv = await shownOf(2);
+check('押すと C が緑・ふんわり・変えた太さと濃さになる', cv.color === GREEN && cv.brush === 'soft' && Math.abs(cv.size - pref2.size) < 1e-6 && cv.opacity === 0.8, JSON.stringify(cv));
+await page.keyboard.press('Escape'); await frame();
+s1 = await state();
+check('選択をやめると、質感・太さ・濃さはまた変えられなくなる', s1.n === 0 && s1.size && s1.opacity && s1.tex, JSON.stringify(s1));
+await color(BLACK);
+check('選んでいないときに色を押すとペンに持ち替える', (await state()).tool === 'pen');
+await page.keyboard.press('s');
+await page.evaluate(async () => { TL.app.editor._flushUI(); });
+check('画面全体のタイムラプス用に、選んでいる間の様子を記録している', await page.evaluate(() => TL.app.editor.engine.events.some((e) => e.type === 'screen' && e.k === 'ui' && e.sel === 1)));
+
 // タイムラプス：変える前は黒、最後は赤。残ったものだけは最初から赤
 const tl = await page.evaluate(() => {
   const ev = TL.app.editor.engine.events, A = ev.find(TL.isMark).id;

@@ -16,14 +16,14 @@ let fail = 0;
 const check = (name, ok, info = '') => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${name} ${info}`); if (!ok) fail++; };
 const drag = async (pts) => { await page.mouse.move(...pts[0]); await page.mouse.down(); for (const p of pts.slice(1)) await page.mouse.move(...p, { steps: 6 }); await page.mouse.up(); await page.waitForTimeout(60); };
 const size = (px) => page.evaluate((px) => { const ed = TL.app.editor; ed.tool.size = px / ed.view.view.s; }, px); // 画面の px で指定
-const lastId = () => page.evaluate(() => TL.app.editor.engine.events.at(-1).id);
+const lastId = () => page.evaluate(() => TL.app.editor.engine.events.filter((e) => e.type !== 'screen').at(-1).id);
 const draw = async (key, px, pts) => { await page.keyboard.press(key); await size(px); await drag(pts); return lastId(); };
 const ids = () => page.evaluate(() => TL.app.editor.view.sel.ids.slice());
 const hover = () => page.evaluate(() => TL.app.editor.view.sel.hoverId);
 const click = async (x, y, jitter = 0) => { await page.mouse.move(x, y); await page.mouse.down(); if (jitter) await page.mouse.move(x + jitter, y); await page.mouse.up(); await page.waitForTimeout(50); };
 const only = async (id) => { const s = await ids(); return s.length === 1 && s[0] === id; };
 const clear = async () => { await page.keyboard.press('Escape'); await page.waitForTimeout(450); };
-const count = () => page.evaluate(() => TL.app.editor.engine.events.length);
+const count = () => page.evaluate(() => TL.app.editor.engine.events.filter((e) => e.type !== 'screen').length);
 
 await page.$eval('#opacity', (el) => { el.value = 100; el.dispatchEvent(new Event('input', { bubbles: true })); });
 const A = await draw('1', 3, [[400, 250], [700, 250]]);          // 細い横線

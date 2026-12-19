@@ -18,7 +18,7 @@ const check = (name, ok, info = '') => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${
 const drag = async (pts) => { await page.mouse.move(...pts[0]); await page.mouse.down(); for (const p of pts.slice(1)) await page.mouse.move(...p, { steps: 6 }); await page.mouse.up(); await page.waitForTimeout(60); };
 const size = (px) => page.evaluate((px) => { const ed = TL.app.editor; ed.tool.size = px / ed.view.view.s; }, px);
 const color = (c) => page.evaluate((c) => { TL.app.editor.tool.color = c; }, c);
-const lastId = () => page.evaluate(() => TL.app.editor.engine.events.at(-1).id);
+const lastId = () => page.evaluate(() => TL.app.editor.engine.events.filter((x) => x.type !== 'screen').at(-1).id);
 const draw = async (key, px, pts) => { await page.keyboard.press(key); await size(px); await drag(pts); return lastId(); };
 const click = async (x, y) => { await page.mouse.move(x, y); await page.mouse.down(); await page.mouse.up(); await page.waitForTimeout(50); };
 // 画面の (x, y) の色（絵を合成した画像から）
@@ -59,11 +59,11 @@ await page.click('#sel-move');
 const items = await page.$$eval('#sel-menu .sel-menu-item', (els) => els.map((b) => ({ name: b.querySelector('.sel-menu-name').textContent, here: !!b.querySelector('.sel-menu-here'), disabled: b.disabled })));
 check('一覧に、上から順にレイヤーが並ぶ', items.length === 2 && items[1].here && items[1].disabled && !items[0].disabled, JSON.stringify(items));
 await page.screenshot({ path: 'out/e2e/relayer-menu.png' });
-const n0 = await page.evaluate(() => TL.app.editor.engine.events.length);
+const n0 = await page.evaluate(() => TL.app.editor.engine.events.filter((x) => x.type !== 'screen').length);
 await page.click('#sel-menu .sel-menu-item:not(:disabled)');
 await page.waitForTimeout(100);
 const st = await page.evaluate(({ A, C, L1, L2 }) => {
-  const e = TL.app.editor.engine, ev = e.events.at(-1), live = (id) => TL.Engine.liveItems(e.layers.get(id)).map((o) => o.ev);
+  const e = TL.app.editor.engine, ev = e.events.filter((x) => x.type !== 'screen').at(-1), live = (id) => TL.Engine.liveItems(e.layers.get(id)).map((o) => o.ev);
   const sel = TL.app.editor.view.sel.ids;
   return {
     type: ev.type, moves: ev.moves.length,
@@ -71,7 +71,7 @@ const st = await page.evaluate(({ A, C, L1, L2 }) => {
     sel, selInL2: sel.every((id) => live(L2).some((v) => v.id === id)), menuHidden: document.querySelector('#sel-menu').hidden,
   };
 }, { A, C, L1, L2 });
-check('1件の操作として記録した', st.type === 'relayer' && (await page.evaluate(() => TL.app.editor.engine.events.length)) === n0 + 1);
+check('1件の操作として記録した', st.type === 'relayer' && (await page.evaluate(() => TL.app.editor.engine.events.filter((x) => x.type !== 'screen').length)) === n0 + 1);
 check('A は下のレイヤーからなくなり、C は残る', !st.inL1.includes(A) && st.inL1.includes(C));
 check('上のレイヤーのいちばん下に A と消しゴムの写しが入った', st.inL2.length === 4 && st.inL2[0].brush === 'pen' && st.inL2[1].brush === 'eraser', JSON.stringify(st.inL2));
 check('移した線を選んだまま', st.sel.length === 1 && st.selInL2 && st.menuHidden);
@@ -84,7 +84,7 @@ check('移しても絵の見た目は変わらない（上のレイヤーの黄�
 // 選んだまま、続けて動かせる
 await drag([[450, 300], [450, 340]]);
 await page.waitForTimeout(100);
-check('移したあとも、そのまま動かせる', (await page.evaluate(() => TL.app.editor.engine.events.at(-1).type)) === 'transform' && dark(await at(450, 340)) && !dark(await at(450, 300)));
+check('移したあとも、そのまま動かせる', (await page.evaluate(() => TL.app.editor.engine.events.filter((x) => x.type !== 'screen').at(-1).type)) === 'transform' && dark(await at(450, 340)) && !dark(await at(450, 300)));
 const moved = await picture();
 
 // 取り消し・やり直し

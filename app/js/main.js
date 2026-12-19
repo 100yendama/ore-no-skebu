@@ -242,6 +242,7 @@
         pickColor: (hex) => this.pickColor(hex),
         notify,
         placeSelectionBar: (sb) => this.placeSelectionBar(sb),
+        onSelection: () => this.syncRail(),
         onZoom: (s) => { $('#zoom-label').textContent = `${Math.round(s * 100)}%`; this.drawStrokePreview(); },
         onView: () => this.noteView?.(),
       });
@@ -367,18 +368,23 @@
         this.tool.opacity = 1;
       } else {
         this.tool.brush = null;
-        if (id === 'fill') { this.tool.size = this.prefs.draw.size; this.tool.opacity = this.prefs.draw.opacity; }
+        // 選択中は左で太さ・濃さを変えられる（「今の設定にする」で選んだ線に当てる）ので、ペンの値にしておく
+        if (id === 'fill' || id === 'select') { this.tool.size = this.prefs.draw.size; this.tool.opacity = this.prefs.draw.opacity; }
       }
       this.syncRail();
       this.view?.redraw();
     },
 
-    // 質感を変えても太さ・濃さ・色はそのまま。消しゴムなどを使っていたらペンに戻す
+    // 質感を変えても太さ・濃さ・色はそのまま。消しゴムなどを使っていたらペンに戻す（線を選んでいる間は選んだまま）
     setTexture(id) {
       this.texture = id;
       localStorage.setItem('tl.texture', id);
-      this.setTool('pen');
+      if (this.styling()) this.syncRail();
+      else this.setTool('pen');
     },
+
+    // 選択の道具で線を選んでいる間：左の質感・色・太さ・濃さを、道具を持ち替えずに変えられる
+    styling() { return this.tool.id === 'select' && !!this.view?.sel.active; },
 
     // 選択枠の下に出す小さな操作バー
     buildSelectionBar() {
@@ -466,7 +472,7 @@
     setColor(c) {
       this.tool.color = c;
       localStorage.setItem('tl.color', c);
-      if (this.tool.id !== 'pen' && this.tool.id !== 'fill') this.setTool('pen');
+      if (this.tool.id !== 'pen' && this.tool.id !== 'fill' && !this.styling()) this.setTool('pen');
       this.syncRail();
     },
 
@@ -503,7 +509,7 @@
 
     savePrefs() {
       if (this.tool.id === 'eraser') this.prefs.eraser.size = this.tool.size;
-      else if (this.tool.id === 'pen' || this.tool.id === 'fill') this.prefs.draw = { size: this.tool.size, opacity: this.tool.opacity };
+      else if (this.tool.id === 'pen' || this.tool.id === 'fill' || this.tool.id === 'select') this.prefs.draw = { size: this.tool.size, opacity: this.tool.opacity };
       else return;
       localStorage.setItem('tl.toolPrefs', JSON.stringify(this.prefs));
     },
@@ -511,14 +517,15 @@
     syncRail() {
       document.querySelectorAll('.tool').forEach((b) => b.setAttribute('aria-pressed', b.dataset.tool === this.tool.id));
       document.querySelectorAll('.swatch').forEach((b) => b.setAttribute('aria-pressed', b.dataset.color === this.tool.color));
+      const st = this.styling();
       document.querySelectorAll('.texture-btn').forEach((b) => {
-        b.setAttribute('aria-pressed', this.tool.id === 'pen' && b.dataset.texture === this.texture);
-        b.disabled = this.tool.id === 'eraser' || (!this.tool.brush && this.tool.id !== 'fill');
+        b.setAttribute('aria-pressed', (this.tool.id === 'pen' || st) && b.dataset.texture === this.texture);
+        b.disabled = this.tool.id === 'eraser' || (!this.tool.brush && this.tool.id !== 'fill' && !st);
       });
       $('#color-custom').value = this.tool.color;
       const isBrush = !!this.tool.brush, erase = this.tool.id === 'eraser';
-      $('#size').disabled = !isBrush;
-      $('#opacity').disabled = (!isBrush || erase) && this.tool.id !== 'fill';
+      $('#size').disabled = !isBrush && !st;
+      $('#opacity').disabled = (!isBrush || erase) && this.tool.id !== 'fill' && !st;
       $('#size').value = sliderFromSize(this.tool.size);
       $('#opacity').value = Math.round(this.tool.opacity * 100);
       $('#size-value').textContent = sizeLabel(this.tool.size);
@@ -537,6 +544,7 @@
       this.drawStrokePreview();
       $('#current-color').style.background = this.tool.color;
       this.renderPaper();
+      if (st) this.syncStyleButton();
       this.noteUI?.();
     },
 
@@ -549,7 +557,8 @@
       const W = Math.round(box.clientWidth * dpr), H = Math.round(box.clientHeight * dpr);
       if (!W || !H) return;
       if (c.width !== W || c.height !== H) { c.width = W; c.height = H; }
-      TL.screen.paintSample(c, this.tool, this.view?.view.s || 1, this.engine?.bg || '#fff', dpr);
+      const tool = this.styling() ? { ...this.tool, id: 'pen', brush: this.texture } : this.tool; // 選択中は、選んだ線に当てる描き方を見せる
+      TL.screen.paintSample(c, tool, this.view?.view.s || 1, this.engine?.bg || '#fff', dpr);
     },
 
     async open(id) {
@@ -650,7 +659,7 @@
     uiState() {
       const t = this.tool;
       return {
-        tool: t.id, tex: this.texture, color: t.color, size: t.size, opacity: Math.round(t.opacity * 100) / 100,
+        tool: t.id, sel: this.styling() ? 1 : 0, tex: this.texture, color: t.color, size: t.size, opacity: Math.round(t.opacity * 100) / 100,
         ti: this.taperUI.in, to: this.taperUI.out, stab: this.stabUI, active: this.active, layers: this.layersOpen,
         recent: this.recent.map((r) => r.c).join(' '), name: this.doc?.name || '',
       };
@@ -987,7 +996,7 @@
       const map = { e: 'eraser', f: 'fill', h: 'hand', s: 'select' };
       if (map[k]) { this.setTool(map[k]); return; }
       if (k === '[' || k === ']') {
-        if (!this.tool.brush) return;
+        if (!this.tool.brush && !this.styling()) return;
         const v = sliderFromSize(this.tool.size) + (k === ']' ? 4 : -4);
         this.tool.size = sizeFromSlider(Math.max(0, Math.min(100, v)));
         this.savePrefs(); this.syncRail(); this.view.redraw();
