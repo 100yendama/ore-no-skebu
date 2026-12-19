@@ -22,6 +22,8 @@
     { id: 'soft', label: 'ふんわり', key: '3' },
   ];
 
+  const TEX_OF = { pen: 'pen', pencil: 'pencil', soft: 'soft', marker: 'pen', charcoal: 'pencil' }; // 昔のブラシはいまの質感に読み替える
+
   const PALETTE = [
     '#1d1f22', '#6b7178', '#ffffff', '#8a5a3c', '#f3d9c4',
     '#b3261e', '#e8553e', '#f29a76', '#f5c84c', '#7fae4b',
@@ -326,12 +328,22 @@
       $('#swatches').replaceChildren(...PALETTE.map((c) => this.swatch(c)));
       this.renderRecent();
       const custom = $('#color-custom');
-      custom.addEventListener('input', () => this.setColor(custom.value));
-      custom.addEventListener('change', () => this.noteColor(custom.value)); // 選んでいる途中の色は残さず、決めた色だけ残す
+      // 線を選んでいる間は、選んでいる途中の色をその場で見せ、決めたときに1回の操作として記録する
+      custom.addEventListener('input', () => { if (this.styling()) this.applyStyle({ color: custom.value }, true); else this.setColor(custom.value); });
+      custom.addEventListener('change', () => { this.finishLive(); this.noteColor(custom.value); }); // 選んでいる途中の色は残さず、決めた色だけ残す
 
       const size = $('#size'), opacity = $('#opacity');
-      size.addEventListener('input', () => { this.tool.size = sizeFromSlider(+size.value); this.savePrefs(); this.syncRail(); });
-      opacity.addEventListener('input', () => { this.tool.opacity = opacity.value / 100; this.savePrefs(); this.syncRail(); });
+      // 線を選んでいる間は、動かしている間はその場で見せ、離したときに1回の操作として記録する（⌘Z 1回で戻る）
+      size.addEventListener('input', () => {
+        if (this.styling()) { this.applyStyle({ size: sizeFromSlider(+size.value) }, true); return; }
+        this.tool.size = sizeFromSlider(+size.value); this.savePrefs(); this.syncRail();
+      });
+      opacity.addEventListener('input', () => {
+        if (this.styling()) { this.applyStyle({ opacity: opacity.value / 100 }, true); return; }
+        this.tool.opacity = opacity.value / 100; this.savePrefs(); this.syncRail();
+      });
+      size.addEventListener('change', () => this.finishLive());
+      opacity.addEventListener('change', () => this.finishLive());
       for (const key of ['in', 'out']) {
         const input = $(`#taper-${key}`);
         input.addEventListener('input', () => {
@@ -351,6 +363,7 @@
     },
 
     setTool(id) {
+      this.finishLive();
       if (this.tool.id === 'select' && id !== 'select') this.view?.sel.clear();
       if (id === 'select' && this.tool.id !== 'select' && !this._selectHinted) {
         this._selectHinted = true;
@@ -372,23 +385,82 @@
         this.tool.opacity = 1;
       } else {
         this.tool.brush = null;
-        // 選択中は左で太さ・濃さを変えられる（「今の設定にする」で選んだ線に当てる）ので、ペンの値にしておく
         if (id === 'fill' || id === 'select') { this.tool.size = this.prefs.draw.size; this.tool.opacity = this.prefs.draw.opacity; }
       }
       this.syncRail();
       this.view?.redraw();
     },
 
-    // 質感を変えても太さ・濃さ・色はそのまま。消しゴムなどを使っていたらペンに戻す（線を選んでいる間は選んだまま）
+    // 質感を変えても太さ・濃さ・色はそのまま。消しゴムなどを使っていたらペンに戻す（線を選んでいる間は、選んだ線の質感を変える）
     setTexture(id) {
+      if (this.styling()) { this.applyStyle({ brush: id }); return; }
       this.texture = id;
       localStorage.setItem('tl.texture', id);
-      if (this.styling()) this.syncRail();
-      else this.setTool('pen');
+      this.setTool('pen');
     },
 
-    // 選択の道具で線を選んでいる間：左の質感・色・太さ・濃さを、道具を持ち替えずに変えられる
+    // ---- 選んだ線の描き方を左で変える ----
+    // 選択の道具で線を選んでいる間は、左の質感・色・太さ・濃さに選んだ線の描き方を出し、変えるとその場で選んだ線に当てる。
+    // ペンの設定は変えない（選択をやめると、ペンの設定の表示に戻る）。何本も選んで描き方が混ざっているときは変えられない
     styling() { return this.tool.id === 'select' && !!this.view?.sel.active; },
+
+    // 左に出す選んだ線の描き方（混ざっている・選んでいないときは null）
+    selStyle() {
+      const v = this.styling() ? this.view.sel.selStyle() : null;
+      return v && v !== 'mixed' ? v : null;
+    },
+
+    // 変えた項目だけを、選んだ線に当てる。live なら記録せずに見せるだけ（スライダーを動かしている間など）。
+    // 記録は finishLive で、動かし終えたときの値を1回だけ
+    applyStyle(part, live = false) {
+      if (!this.styling()) return false;
+      const v = this.selStyle();
+      if (!v) {
+        if (!this._mixedHinted) { this._mixedHinted = true; notify('描き方のちがう線が混ざっているので、まとめては変えられません。同じ描き方の線だけを選んでください。', 5000); }
+        this.syncRail();
+        return false;
+      }
+      part = { ...part };
+      if (!v.pts) { delete part.brush; delete part.size; } // 塗りつぶし・取り込んだ線は色と濃さだけ
+      this._retract();
+      const base = this.selStyle(), after = TL.Engine.restyled({ ...base, size: part.size ?? base.size }, part);
+      if (!Object.keys(part).length || TL.Selection.styleKey(after) === TL.Selection.styleKey(base)) { this.syncRail(); return false; }
+      const ev = { type: 'restyle', id: TL.uid(), t: Date.now(), targets: this.view.sel.styleTargets(), style: part };
+      if (live) {
+        this._live = { ev, redo: [...this.engine.redoStack] };
+        this._liveShow(this.engine.apply(ev));
+      } else {
+        this.commit(ev);
+        if (part.color) this.noteColor(part.color);
+      }
+      this.syncRail();
+      return true;
+    },
+
+    // 見せているだけの変更をなかったことにする
+    _retract() {
+      const L = this._live;
+      if (!L) return;
+      this._live = null;
+      const res = this.engine.retract(L.ev);
+      this.engine.redoStack.push(...L.redo.filter((id) => !this.engine.redoStack.includes(id)));
+      this._liveShow(res);
+    },
+
+    // 見せるだけの変更の表示：絵とレイヤーの縮小図だけを描き直す（制作過程のリボンは記録したときに）
+    _liveShow(res) {
+      this.view.redraw();
+      for (const id of res.layers || []) this.updateLayerThumb(id);
+      this.drawPreview();
+    },
+
+    // 見せていた変更を、1回の操作として記録する
+    finishLive() {
+      const L = this._live;
+      if (!L || !this.engine) return;
+      this._retract();
+      if (this.styling()) this.applyStyle(L.ev.style);
+    },
 
     // 選択枠の下に出す小さな操作バー
     buildSelectionBar() {
@@ -398,7 +470,6 @@
       keep.addEventListener('change', () => { this.view.sel.keepWidth = keep.checked; localStorage.setItem('tl.keepWidth', keep.checked ? '1' : '0'); });
       const bar = el('div', { class: 'sel-bar', id: 'sel-bar', hidden: true }, [
         el('label', { class: 'sel-keep', title: 'オン：大きさを変えても線の太さはそのまま　オフ：線の太さも一緒に変わる' }, [keep, el('span', { text: '線の太さを変えない' })]),
-        el('button', { class: 'quiet sel-style', id: 'sel-style', onclick: () => this.view.sel.restyle(this.penStyle()) }, [el('span', { class: 'sel-style-dot', 'aria-hidden': 'true' }), el('span', { text: '今の設定にする' })]),
         el('button', { class: 'quiet', id: 'sel-move', text: '別のレイヤーへ', title: '選んだ線を別のレイヤーへ移す', 'aria-haspopup': 'menu', onclick: () => this.toggleMoveMenu() }),
         el('button', { class: 'quiet danger', id: 'sel-remove', text: '消す', title: '選んだ線を消す（Delete）', onclick: () => this.view.sel.remove() }),
         el('button', { class: 'quiet', text: '選択をやめる', onclick: () => this.view.sel.clear() }),
@@ -443,7 +514,6 @@
       const one = this.engine.order.length < 2;
       $('#sel-move').disabled = one;
       $('#sel-move').title = one ? 'レイヤーを追加すると、選んだ線を移せます' : '選んだ線を別のレイヤーへ移す';
-      this.syncStyleButton();
       const st = $('#stage'), W = st.clientWidth, H = st.clientHeight;
       const bw = bar.offsetWidth, bh = bar.offsetHeight;
       let left = (sb[0] + sb[2]) / 2 - bw / 2, top = sb[3] + 12;
@@ -453,27 +523,8 @@
       bar.style.transform = `translate(${Math.round(left)}px, ${Math.round(top)}px)`;
     },
 
-    // いま左で選んでいるペンの描き方（選択の道具のときも、ペンに持ち替えたら使う値）
-    penStyle() {
-      return { brush: this.texture, color: this.tool.color, size: this.prefs.draw.size, opacity: this.prefs.draw.opacity };
-    },
-
-    // 「今の設定にする」を押せるか。選択枠を描き直すたびに呼ばれるので、選択と設定が変わったときだけ調べ直す
-    syncStyleButton() {
-      const sel = this.view.sel, style = this.penStyle();
-      const key = `${this.engine.rev}|${sel.ver}|${sel.ids.length}|${sel.ids[0]}|${JSON.stringify(style)}`;
-      if (key === this._styleKey) return;
-      this._styleKey = key;
-      const st = sel.styleState(style), btn = $('#sel-style');
-      btn.disabled = !st.ok;
-      btn.querySelector('.sel-style-dot').style.background = style.color;
-      btn.title = st.reason === 'mixed' ? '描いたときの色や太さがちがう線が混ざっているので、まとめては変えられません'
-        : st.reason === 'none' ? '消しゴムの跡は変えられません'
-        : st.reason === 'same' ? '左で選んでいる設定と同じです'
-        : st.fill ? '選んだ塗りを、左で選んでいる色・濃さにする' : '選んだ線を、左で選んでいる質感・色・太さ・濃さにする';
-    },
-
     setColor(c) {
+      if (this.styling()) { this.applyStyle({ color: c }); return; } // 線を選んでいる間は、選んだ線の色を変える
       this.tool.color = c;
       localStorage.setItem('tl.color', c);
       if (this.tool.id !== 'pen' && this.tool.id !== 'fill' && !this.styling()) this.setTool('pen');
@@ -520,20 +571,25 @@
 
     syncRail() {
       document.querySelectorAll('.tool').forEach((b) => b.setAttribute('aria-pressed', b.dataset.tool === this.tool.id));
-      document.querySelectorAll('.swatch').forEach((b) => b.setAttribute('aria-pressed', b.dataset.color === this.tool.color));
-      const st = this.styling();
+      // 線を選んでいる間は、選んだ線の描き方を出す（ss）。描き方が混ざっているときは、質感・太さ・濃さは変えられない
+      const ss = this.selStyle(), line = ss?.pts;
+      const color = ss ? ss.color : this.tool.color, size = ss ? ss.size : this.tool.size, op = ss ? ss.opacity : this.tool.opacity;
+      const tex = ss ? (line ? TEX_OF[ss.brush] || 'pen' : null) : this.texture;
+      document.querySelectorAll('.swatch').forEach((b) => b.setAttribute('aria-pressed', b.dataset.color === String(color).toLowerCase()));
       document.querySelectorAll('.texture-btn').forEach((b) => {
-        b.setAttribute('aria-pressed', (this.tool.id === 'pen' || st) && b.dataset.texture === this.texture);
-        b.disabled = this.tool.id === 'eraser' || (!this.tool.brush && this.tool.id !== 'fill' && !st);
+        b.setAttribute('aria-pressed', (this.tool.id === 'pen' || !!ss) && b.dataset.texture === tex);
+        b.disabled = ss ? !line : this.tool.id === 'eraser' || (!this.tool.brush && this.tool.id !== 'fill');
       });
-      $('#color-custom').value = this.tool.color;
+      $('#color-custom').value = color;
       const isBrush = !!this.tool.brush, erase = this.tool.id === 'eraser';
-      $('#size').disabled = !isBrush && !st;
-      $('#opacity').disabled = (!isBrush || erase) && this.tool.id !== 'fill' && !st;
-      $('#size').value = sliderFromSize(this.tool.size);
-      $('#opacity').value = Math.round(this.tool.opacity * 100);
-      $('#size-value').textContent = sizeLabel(this.tool.size);
-      $('#opacity-value').textContent = erase ? '—' : `${Math.round(this.tool.opacity * 100)}%`;
+      $('#size').disabled = ss ? !line : !isBrush;
+      $('#opacity').disabled = ss ? false : (!isBrush || erase) && this.tool.id !== 'fill';
+      // 動かしている最中のスライダーは、値を書き戻さない（つまみが指から逃げないように）
+      const dragging = (el) => !!this._live && document.activeElement === el;
+      if (!dragging($('#size'))) $('#size').value = sliderFromSize(size ?? this.tool.size);
+      if (!dragging($('#opacity'))) $('#opacity').value = Math.round(op * 100);
+      $('#size-value').textContent = ss && !line ? '—' : sizeLabel(size);
+      $('#opacity-value').textContent = erase ? '—' : `${Math.round(op * 100)}%`;
       for (const key of ['in', 'out']) {
         const input = $(`#taper-${key}`), v = this.taperUI[key], px = taperPx(v);
         input.value = v;
@@ -546,9 +602,8 @@
       $('#stabilizer').disabled = !isBrush;
       $('#stabilizer-value').textContent = stabLabel(this.stabUI);
       this.drawStrokePreview();
-      $('#current-color').style.background = this.tool.color;
+      $('#current-color').style.background = color;
       this.renderPaper();
-      if (st) this.syncStyleButton();
       this.noteUI?.();
     },
 
@@ -561,7 +616,9 @@
       const W = Math.round(box.clientWidth * dpr), H = Math.round(box.clientHeight * dpr);
       if (!W || !H) return;
       if (c.width !== W || c.height !== H) { c.width = W; c.height = H; }
-      const tool = this.styling() ? { ...this.tool, id: 'pen', brush: this.texture } : this.tool; // 選択中は、選んだ線に当てる描き方を見せる
+      const ss = this.selStyle(); // 線を選んでいる間は、選んだ線の描き方を見せる
+      const tool = !ss ? this.tool : ss.pts ? { id: 'pen', brush: ss.brush, color: ss.color, size: ss.size, opacity: ss.opacity, taper: ss.taper || [0, 0] }
+        : { id: 'fill', color: ss.color, opacity: ss.opacity };
       TL.screen.paintSample(c, tool, this.view?.view.s || 1, this.engine?.bg || '#fff', dpr);
     },
 
@@ -623,6 +680,7 @@
       clearTimeout(this._picTimer);
       const e = this.engine, docId = this.doc?.id;
       if (!e || !docId) return this._picSaving;
+      if (this._live) { this.schedulePicture(); return this._picSaving; } // スライダーを動かしている途中の仮の見た目は控えにしない
       const Ls = [...e.layers.values()], marks = marksOf(e.events);
       // 紙の色を変えただけ（レイヤーの絵は同じ）でも、操作の数が変わるので控えを保存し直す
       if (!this._picDirty.size && marks === this._picMarks && Ls.every((L) => this._picBlobs.has(L.id))) return this._picSaving;
@@ -645,6 +703,7 @@
       this.scratch.close();
       timelapse.close(); // 閉じておかないと、次に開いた作品の上に前の作品のタイムラプスが残る
       if (!this.doc) return gallery.show();
+      this.finishLive();
       await this.writer.flush();
       await this.savePicture();
       await this.saveMeta(true);
@@ -1037,7 +1096,9 @@
       const map = { e: 'eraser', f: 'fill', h: 'hand', s: 'select' };
       if (map[k]) { this.setTool(map[k]); return; }
       if (k === '[' || k === ']') {
-        if (!this.tool.brush && !this.styling()) return;
+        const ss = this.selStyle();
+        if (ss) { if (ss.pts) this.applyStyle({ size: sizeFromSlider(Math.max(0, Math.min(100, sliderFromSize(ss.size) + (k === ']' ? 4 : -4)))) }); return; }
+        if (!this.tool.brush) return;
         const v = sliderFromSize(this.tool.size) + (k === ']' ? 4 : -4);
         this.tool.size = sizeFromSlider(Math.max(0, Math.min(100, v)));
         this.savePrefs(); this.syncRail(); this.view.redraw();

@@ -5,8 +5,8 @@
 //   ・「線の太さを変えない」がオンなら座標だけを動かす。オフなら太さも一緒に拡大縮小する
 //   ・「消す」か Delete キー → 選んだ線を消す（delete 操作として記録する）
 //   ・「別のレイヤーへ」→ 選んだ線を、選んだレイヤーへ移す（relayer 操作として記録する）
-//   ・「今の設定にする」→ 選んだ線を、左で選んでいる質感・色・太さ・濃さで描いたことにする（restyle 操作として記録する）。
-//     何本も選んだときは、みな同じ描き方の線のときだけ使える
+//   ・選んでいる間は、左の質感・色・太さ・濃さに選んだ線の描き方が出て、変えるとその場で選んだ線に当たる
+//     （restyle 操作として記録する。main.js の applyStyle）。何本も選んだときは、みな同じ描き方の線のときだけ
 //   ・ドラッグを離すたびに transform 操作として記録する（取り消せる・タイムラプスに残る）
 'use strict';
 window.TL = window.TL || {};
@@ -18,7 +18,7 @@ TL.Selection = class Selection {
     this.lasso = null;      // 囲み中の点（絵の座標）
     this.drag = null;       // { kind, sx, sy, box, m, layers: Map<layerId, {base, tmp}> }
     this.keepWidth = true;
-    this.mask = null;       // 選んだ線を色付けして重ねるためのマスク
+    this.ring = null;       // 選んだ線を囲む縁取り（画面の画素の大きさ）。ringKey が変わったら作り直す
     this.ver = -1;
     this.press = null;      // 押している間 { x, y, px, py, moved }。ほとんど動かさずに離したらクリックとみなす
     this.hoverId = null;    // いまクリックしたら選ばれる線
@@ -271,23 +271,44 @@ TL.Selection = class Selection {
     return isFinite(b[0]) ? b : null;
   }
 
-  // 選んだ線を水色で塗ったマスク。表示のときに半透明で重ね、どの線を選んだか分かるようにする
+  // 選んだ線が変わったら、縁取りを作り直す（描くときに作る）
   _buildMask() {
-    const e = this.engine;
-    if (!e || !e.width) return;
-    if (!this.mask || this.mask.width !== e.width || this.mask.height !== e.height) {
-      this.mask = TL.makeCanvas(e.width, e.height);
-      this.maskScratch = TL.makeCanvas(e.width, e.height);
-    }
-    // 紙目や合成なしで形だけを塗る（軽い）
-    const ctx = this.mask.getContext('2d');
-    ctx.clearRect(0, 0, e.width, e.height);
-    ctx.fillStyle = Selection.MARK;
-    for (const o of this.ops()) Selection.paintShape(ctx, TL.Engine.shown(o));
+    this.ringKey = null;
     this.prep = null;
   }
 
-  static MARK = '#2ea8ee';      // 選んだ線に重ねる色。黒い線の上でもはっきり水色に見える明るさにする
+  // 選んだ線を囲む縁取り。線の上に色を重ねると線の色がわからなくなるので、線の外側だけを囲む。
+  // 線の形を画面の画素で塗り、少しずつずらして重ねて太らせ、元の形をくり抜く（線・ふんわり・塗りつぶしで同じ作り方）
+  _ringCanvas() {
+    const v = this.view, d = v.dpr, { s, x, y } = v.view, W = v.canvas.width, H = v.canvas.height;
+    const key = `${this.engine.rev}|${this.ids.join(',')}|${s}|${x}|${y}|${W}|${H}`;
+    if (this.ring && this.ringKey === key) return this.ring;
+    this.ringKey = key;
+    const mk = (c) => (c && c.width === W && c.height === H ? c : TL.makeCanvas(W, H));
+    this.ring = mk(this.ring); this.ringShape = mk(this.ringShape);
+    const sh = this.ringShape.getContext('2d');
+    sh.setTransform(1, 0, 0, 1, 0, 0); sh.clearRect(0, 0, W, H);
+    sh.setTransform(d * s, 0, 0, d * s, d * x, d * y);
+    sh.fillStyle = '#000';
+    for (const o of this.ops()) Selection.paintShape(sh, TL.Engine.shown(o));
+    const r = this.ring.getContext('2d'), R = Selection.RING * d;
+    r.setTransform(1, 0, 0, 1, 0, 0); r.clearRect(0, 0, W, H);
+    r.globalCompositeOperation = 'source-over';
+    for (const k of [1, 0.5]) for (let i = 0; i < 12; i++) { const a = (i / 12) * Math.PI * 2; r.drawImage(this.ringShape, Math.cos(a) * R * k, Math.sin(a) * R * k); }
+    r.globalCompositeOperation = 'source-in';
+    r.fillStyle = Selection.MARK; r.fillRect(0, 0, W, H);
+    // 元の形より少し大きくくり抜いて、線と縁取りの間にすき間を空ける（水色に近い色の線でも見分けられるように）
+    r.globalCompositeOperation = 'destination-out';
+    const G = Selection.RING_GAP * d;
+    r.drawImage(this.ringShape, 0, 0);
+    for (let i = 0; i < 8; i++) { const a = (i / 8) * Math.PI * 2; r.drawImage(this.ringShape, Math.cos(a) * G, Math.sin(a) * G); }
+    r.globalCompositeOperation = 'source-over';
+    return this.ring;
+  }
+
+  static RING = 3.5;            // 縁取りの外側までの幅（画面の px）
+  static RING_GAP = 1.2;        // 線と縁取りの間のすき間（画面の px）
+  static MARK = '#2ea8ee';      // 選んだ線の縁取りと、カーソルを近づけた線に重ねる色。黒い線の上でもはっきり水色に見える明るさにする
   static MARK_ALPHA = 0.65;
 
   // 線の形を1色で塗る（色は ctx.fillStyle）。grow を渡すと、その分だけ外側へ太らせる
@@ -456,27 +477,16 @@ TL.Selection = class Selection {
     return `stroke|${v.brush}|${c}|${Math.round(v.size * 10)}|${o}`;
   }
 
-  // 描き方を変えられるか。選んだ線（消しゴムを除く）がみな同じ描き方で、style にすると何かが変わるとき
-  //   { ok, reason: 'mixed' | 'same' | 'none' }
-  styleState(style) {
+  // 選んだ線（消しゴムを除く）の描き方。みな同じならその見た目（線の記録の形）、混ざっていれば 'mixed'、なければ null
+  selStyle() {
     const vs = this.ops().map(TL.Engine.shown).filter((v) => Selection.styleKey(v));
-    if (!vs.length) return { ok: false, reason: 'none' };
+    if (!vs.length) return null;
     const key = Selection.styleKey(vs[0]);
-    if (vs.some((v) => Selection.styleKey(v) !== key)) return { ok: false, reason: 'mixed' };
-    const after = TL.Engine.restyled({ ...vs[0], size: vs[0].pts ? style.size : vs[0].size }, style);
-    if (Selection.styleKey(after) === key) return { ok: false, reason: 'same', fill: !vs[0].pts };
-    return { ok: true, fill: !vs[0].pts };
+    return vs.every((v) => Selection.styleKey(v) === key) ? vs[0] : 'mixed';
   }
 
-  // 選んだ線を style の描き方にする（restyle 操作として記録する）。選んだままにする
-  restyle(style) {
-    if (!this.active || this.busy || !this.styleState(style).ok) return false;
-    const targets = this.ops().filter((o) => Selection.styleKey(TL.Engine.shown(o))).map((o) => o.ev.id);
-    this.view.host.commit({ type: 'restyle', id: TL.uid(), t: Date.now(), targets, style: { ...style } });
-    this.sync();
-    this.view.redraw();
-    return true;
-  }
+  // 描き方を変える対象（消しゴムの跡は変えない）
+  styleTargets() { return this.ops().filter((o) => Selection.styleKey(TL.Engine.shown(o))).map((o) => o.ev.id); }
 
   // 選んだ線があるレイヤー（移す先の候補から外す・目印を付ける用）
   layers() { return new Set(this.ops().map((o) => o.ev.layer)); }
@@ -582,7 +592,7 @@ TL.Selection = class Selection {
   }
 
   // ---- 表示（CanvasView._draw から呼ぶ） ----
-  // 絵の座標系で：選んだ線の色付け
+  // 絵の座標系で：カーソルを近づけた線の色付けと、選んだ線の縁取り
   drawInDoc(ctx) {
     const hov = !this.busy && this.hoverId && this.engine.ops.get(this.hoverId);
     if (hov?.active && this._layerShown(hov.ev.layer)) {
@@ -592,11 +602,16 @@ TL.Selection = class Selection {
       Selection.paintShape(ctx, TL.Engine.shown(hov), 3 / this.view.view.s); // 細い線でも気づけるよう、画面で 3px ずつ太らせる
       ctx.restore();
     }
-    if (!this.active || !this.mask) return;
+    if (!this.active || !this.engine?.width || !this.view.canvas.width) return;
+    const ring = this._ringCanvas();
     ctx.save();
-    if (this.drag) { const m = this.drag.m; ctx.transform(m[0], m[1], m[2], m[3], m[4], m[5]); }
-    ctx.globalAlpha = Selection.MARK_ALPHA;
-    ctx.drawImage(this.mask, 0, 0);
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    if (this.drag) { // 動かしている間は、絵の上の変換を画面の画素の変換に直して掛ける
+      const m = this.drag.m, d = this.view.dpr, { s, x, y } = this.view.view, S = d * s, X = d * x, Y = d * y;
+      ctx.transform(m[0], m[1], m[2], m[3], S * m[4] + X - (m[0] * X + m[2] * Y), S * m[5] + Y - (m[1] * X + m[3] * Y));
+    }
+    ctx.globalAlpha = 0.95;
+    ctx.drawImage(ring, 0, 0);
     ctx.restore();
   }
 

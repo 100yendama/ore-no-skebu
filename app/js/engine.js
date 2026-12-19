@@ -212,6 +212,23 @@ TL.Engine = class Engine {
     return {};
   }
 
+  // まだ記録していない restyle（スライダーを動かしている間の仮の見た目）を、なかったことにする。
+  // 取り消しと違って操作ログにも undo を残さない。記録するときは、あらためて同じ操作を apply する
+  retract(ev) {
+    const i = this.events.lastIndexOf(ev);
+    if (i < 0) return {};
+    this.events.splice(i, 1);
+    this.rev++; // 中身が戻ったことを、選択などに知らせる（数を戻すと「変わっていない」と見なされる）
+    const op = this.ops.get(ev.id);
+    this.ops.delete(ev.id);
+    const k = this.undoStack.lastIndexOf(ev.id);
+    if (k >= 0) this.undoStack.splice(k, 1);
+    if (!op) return {};
+    for (const tid of ev.targets || []) { const t = this.ops.get(tid); if (t?.xforms) t.xforms = t.xforms.filter((x) => x !== op); }
+    op.active = false;
+    return this._retransform(ev);
+  }
+
   // 対象の線を消す・戻す。取り消しは必ず後の操作から順に戻るので、有効・無効を切り替えるだけで矛盾しない
   _setTargets(ev, active) {
     const layers = new Set();
