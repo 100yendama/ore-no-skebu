@@ -41,7 +41,7 @@
   const r = TL.timelapse.contentRect(tl, init.width, init.height, 0.08);
   const W = 400, H = 300, k = Math.max(r.w / W, r.h / H);
   const rect = { x: r.x + r.w / 2 - W * k / 2, y: r.y + r.h / 2 - H * k / 2, w: W * k, h: H * k };
-  const at = [0.165, 0.62, 1].map((f) => tl.total * f); // 3枚それぞれの時刻（輪郭だけ → ひげ・鼻・目まで → 色を塗って仕上がり）
+  const at = [0.15, 0.5, 1].map((f) => tl.total * f); // 3枚それぞれの時刻（顔の当たり → 線画 → 色を塗って仕上がり）
   // 進むほど紙を大きくして時間の流れを表す。重ねずに置いて、描き進んでいく様子が全部見えるようにする
   const place = [[652, 106, 150, -4], [832, 42, 240, 2.5], [728, 254, 400, -1.5]]; // 左, 上, 幅, 傾き
   const ren = new TL.timelapse.Renderer(tl);

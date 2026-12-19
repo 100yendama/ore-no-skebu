@@ -10,8 +10,9 @@ const p = await (await b.newContext({ viewport: { width: 1200, height: 630 }, de
 const { events } = JSON.parse(gunzipSync(readFileSync(root + 'tools/ogp/ogp.skebu')));
 await p.addInitScript((ev) => { window.OGP_EVENTS = ev; }, events);
 p.on('pageerror', (e) => { console.error(e.message); process.exitCode = 1; });
-await p.goto(pathToFileURL(root + 'tools/ogp/ogp.html').href);
-await p.waitForSelector('body[data-ready]');
+// 線の多い絵は描くのに時間がかかるので、読み込みを待たずに進み、描き終わるまで待つ
+await p.goto(pathToFileURL(root + 'tools/ogp/ogp.html').href, { timeout: 0, waitUntil: 'commit' });
+await p.waitForSelector('body[data-ready]', { timeout: 300000 });
 await p.waitForTimeout(300);
 await p.screenshot({ path: root + 'app/ogp.png' });
 await b.close();
