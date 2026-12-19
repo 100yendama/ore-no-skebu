@@ -55,7 +55,7 @@ TL.CanvasView = class CanvasView {
     this.work = TL.makeCanvas(engine.width, engine.height);    // 消しゴム用のレイヤー作業コピー
     this.tail = TL.makeCanvas(engine.width, engine.height, true);    // 抜きのかかる末尾（毎フレーム描き直す）
     this.sharp.reset();
-    this.sel.ids = []; this.sel.lasso = null; this.sel.drag = null; this.sel.press = null; this.sel.hoverId = null; this.sel.lastPick = null; this.overrides = null; this.sel.ver = -1;
+    this.sel.ids = []; this.sel.lasso = null; this.sel.drag = null; this.sel.press = null; this.sel.hoverId = null; this.sel.lastPick = null; this.overrides = null; this.sel.ver = -1; this.sel.prep = null;
     this.fit();
   }
 

@@ -37,6 +37,7 @@ TL.SharpLayers = class SharpLayers {
     if (!e) { e = { canvas: TL.makeCanvas(m.w, m.h), items: [], m: null, done: false, prev: null, spare: null }; this.entries.set(L.id, e); }
     const prefix = (a) => a.length <= cur.length && a.every((s, i) => s === cur[i]);
     const same = (a) => a.length === cur.length && prefix(a);
+    if (e.m !== m && e.done && same(e.items) && this._shift(e, m, cur)) return e.canvas;
     if (e.m !== m || !prefix(e.items)) {
       if (e.m !== m && e.done && same(e.items)) {
         // 表示位置が変わっただけ：描き終わっていた画像を、描き直しが終わるまでの代わりに取っておく
@@ -59,6 +60,38 @@ TL.SharpLayers = class SharpLayers {
     e.done = true;
     if (e.prev) { e.spare = e.prev.canvas; e.prev = null; }
     return e.canvas;
+  }
+
+  // 表示をずらしただけ（倍率と大きさが同じで、ずれが画素の整数倍）のとき：描き終わっていた画像をずらして使い、
+  // 新しく見えた端の帯だけを描く。帯は、全体を描き直すときと同じ描き方で（描く先の原点を帯の左上にずらして）描くので、
+  // 全体を描き直したものと同じ画になる（線の縁のぼかしは、全体を描き直すときも表示位置によって少し揺れる。その程度の差）。
+  // 拡大中に表示を動かすたびに全部描き直していたのを避ける
+  _shift(e, m, cur) {
+    const o = e.m;
+    if (!o || o.k !== m.k || o.w !== m.w || o.h !== m.h) return false;
+    const fx = m.ox - o.ox, fy = m.oy - o.oy, dx = Math.round(fx), dy = Math.round(fy);
+    if (Math.abs(fx - dx) > 1e-6 || Math.abs(fy - dy) > 1e-6 || Math.abs(dx) >= m.w || Math.abs(dy) >= m.h) return false;
+    const { w, h } = m;
+    let canvas = e.spare && e.spare.width === w && e.spare.height === h ? e.spare : TL.makeCanvas(w, h);
+    const ctx = canvas.getContext('2d');
+    ctx.globalCompositeOperation = 'copy';
+    ctx.drawImage(e.canvas, -dx, -dy);
+    ctx.globalCompositeOperation = 'source-over';
+    // 新しく見えた帯：横にずれた分の縦の帯と、縦にずれた分の横の帯（重なる角は縦の帯に含める）
+    const strips = [];
+    if (dx > 0) strips.push([w - dx, 0, dx, h]); else if (dx < 0) strips.push([0, 0, -dx, h]);
+    const x0 = dx < 0 ? -dx : 0, x1 = dx > 0 ? w - dx : w;
+    if (dy > 0) strips.push([x0, h - dy, x1 - x0, dy]); else if (dy < 0) strips.push([x0, 0, x1 - x0, -dy]);
+    for (const [sx, sy, sw, sh] of strips) {
+      if (sw <= 0 || sh <= 0) continue;
+      const strip = TL.makeCanvas(sw, sh), scr = TL.makeCanvas(sw, sh, true);
+      const v = { kx: m.k, ky: m.k, ox: m.ox + sx, oy: m.oy + sy };
+      for (const s of cur) TL.brushes.drawStroke(strip, scr, s, undefined, v);
+      ctx.clearRect(sx, sy, sw, sh);
+      ctx.drawImage(strip, sx, sy);
+    }
+    e.spare = e.canvas; e.canvas = canvas; e.m = m; e.prev = null;
+    return true;
   }
 
   // 描き直しの間に代わりに見せる、前の表示位置で描き終わっていた画像と、今の表示へ合わせる変換

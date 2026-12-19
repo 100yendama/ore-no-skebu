@@ -53,8 +53,8 @@ TL.Selection = class Selection {
   // 取り消し・やり直しで状態が変わったら、選択とマスクを合わせ直す
   sync() {
     const e = this.engine;
-    if (!e || this.ver === e.events.length) return;
-    this.ver = e.events.length;
+    if (!e || this.ver === e.rev) return; // 表示を動かしたときの画面の記録では合わせ直さない
+    this.ver = e.rev;
     this.ids = this.ops().map((o) => o.ev.id);
     this._buildMask();
     this.view.host.onSelection?.(this);
@@ -86,7 +86,7 @@ TL.Selection = class Selection {
 
   _setIds(ids) {
     this.ids = ids;
-    this.ver = this.engine.events.length;
+    this.ver = this.engine.rev;
     this._buildMask();
     this.view.host.onSelection?.(this);
     // 枠が表示されてから、ドラッグ用の下ごしらえを済ませておく
@@ -495,7 +495,7 @@ TL.Selection = class Selection {
   // 重ければ selc を伸び縮みさせて見せ、離したときに正確に描き直す。
   _prepare() {
     const e = this.engine;
-    if (this.prep && this.prep.ver === e.events.length) return this.prep;
+    if (this.prep && this.prep.ver === e.rev) return this.prep;
     const layers = new Map(), sel = new Set(this.ops());
     let cost = 0;
     for (const o of sel) {
@@ -517,7 +517,7 @@ TL.Selection = class Selection {
       }
       layers.set(L.id, { base, selc, tmp, mine });
     }
-    this.prep = { ver: e.events.length, layers, cost };
+    this.prep = { ver: e.rev, layers, cost };
     return this.prep;
   }
 

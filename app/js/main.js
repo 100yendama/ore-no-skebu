@@ -298,8 +298,12 @@
       const op = $('#layer-opacity');
       op.addEventListener('input', () => {
         const L = this.engine.layers.get(this.active);
-        if (L) { L.opacity = op.value / 100; this.view.redraw(); }
+        if (L) { L.opacity = op.value / 100; this.view.redraw(); this.drawPreview(); }
       });
+      // レイヤーにカーソルを乗せている間は、下の縮小図にそのレイヤーだけを出す
+      const list = $('#layer-list');
+      list.addEventListener('pointerover', (e) => this.peekLayer(e.target.closest('.layer-row')?.dataset.layer || null));
+      list.addEventListener('pointerleave', () => this.peekLayer(null));
       op.addEventListener('change', () => this.layerProps(this.active, { opacity: op.value / 100 }));
       window.addEventListener('keydown', (e) => this.onKey(e));
       window.addEventListener('resize', () => { this.drawRibbon(); this.drawStrokePreview(); });
@@ -457,7 +461,7 @@
     // 「今の設定にする」を押せるか。選択枠を描き直すたびに呼ばれるので、選択と設定が変わったときだけ調べ直す
     syncStyleButton() {
       const sel = this.view.sel, style = this.penStyle();
-      const key = `${this.engine.events.length}|${sel.ver}|${sel.ids.length}|${sel.ids[0]}|${JSON.stringify(style)}`;
+      const key = `${this.engine.rev}|${sel.ver}|${sel.ids.length}|${sel.ids[0]}|${JSON.stringify(style)}`;
       if (key === this._styleKey) return;
       this._styleKey = key;
       const st = sel.styleState(style), btn = $('#sel-style');
@@ -726,6 +730,7 @@
       if (structure || !this._layerRows) this.renderLayers();
       else (layers || []).forEach((id) => this.updateLayerThumb(id));
       this.drawRibbon();
+      this.drawPreview();
     },
 
     drawRibbon() {
@@ -742,6 +747,7 @@
       this.layersOpen = !this.layersOpen;
       $('#layers-panel').hidden = !this.layersOpen;
       $('#btn-layers').setAttribute('aria-pressed', this.layersOpen);
+      this.drawPreview();
       this.noteUI();
     },
 
@@ -764,7 +770,7 @@
           input.addEventListener('keydown', (k) => { k.stopPropagation(); if (k.key === 'Enter') input.blur(); if (k.key === 'Escape') { input.value = L.name; input.blur(); } });
           input.addEventListener('click', (k) => k.stopPropagation());
         };
-        const row = el('li', { class: 'layer-row', role: 'option', 'aria-selected': String(selected), tabindex: 0,
+        const row = el('li', { class: 'layer-row', role: 'option', 'aria-selected': String(selected), tabindex: 0, 'data-layer': id,
           title: 'ドラッグで順番を入れ替えられます',
           onclick: (e) => {
             if (this._layerDragged) { this._layerDragged = false; return; } // ドラッグで並べ替えた直後のクリックは無視
@@ -793,10 +799,45 @@
       $('#layer-up').disabled = i >= this.engine.order.length - 1;
       $('#layer-down').disabled = i <= 0;
       this.renderPaper();
+      this.drawPreview();
       this.noteUI?.();
     },
 
-    // 紙の色：レイヤー一覧の下に、新しい絵を作るときと同じ色を並べる。押すとその色にする（取り消せる）。
+    // ---- 一覧の下の縮小図 ----
+    // ふだんは絵の全体（隠したレイヤーは出さない）。レイヤーにカーソルを乗せている間は、紙の上にそのレイヤーだけを出す
+    peekLayer(id) {
+      if (id === this._peek) return;
+      this._peek = id;
+      this.drawPreview();
+    },
+
+    drawPreview() {
+      if (this._previewRaf) return;
+      this._previewRaf = requestAnimationFrame(() => { this._previewRaf = 0; this._paintPreview(); });
+    },
+
+    _paintPreview() {
+      const e = this.engine, box = $('#layer-preview');
+      if (!e?.width || $('#editor').hidden || $('#layers-panel').hidden) return;
+      const c = $('#layer-preview-canvas'), dpr = window.devicePixelRatio || 1;
+      const k = Math.min((box.clientWidth - 16) / e.width, 176 / e.height); // 低い画面でも一覧が隠れないよう、高さは抑える
+      const w = Math.max(1, Math.round(e.width * k)), h = Math.max(1, Math.round(e.height * k));
+      if (c.width !== Math.round(w * dpr) || c.height !== Math.round(h * dpr)) { c.width = Math.round(w * dpr); c.height = Math.round(h * dpr); }
+      c.style.width = w + 'px'; c.style.height = h + 'px';
+      const ctx = c.getContext('2d'), L = this._peek && e.layers.get(this._peek);
+      ctx.setTransform(c.width / e.width, 0, 0, c.height / e.height, 0, 0);
+      ctx.imageSmoothingQuality = 'high';
+      if (L) {
+        ctx.globalAlpha = 1; ctx.fillStyle = e.bg; ctx.fillRect(0, 0, e.width, e.height);
+        if (L.canvas) ctx.drawImage(L.canvas, 0, 0);
+      } else e.composite(ctx);
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      const label = $('#layer-preview-label');
+      label.hidden = !L;
+      label.textContent = L ? `「${L.name}」だけ` : '';
+    },
+
+    // 紙の色：レイヤー一覧の上に、新しい絵を作るときと同じ色を並べる。押すとその色にする（取り消せる）。
     // 最後の丸は左の道具欄でいま選んでいるペンの色で、ほかの色にしたいときは左で選んでからこれを押す
     renderPaper() {
       if (!this.engine) return;
@@ -1074,14 +1115,18 @@
       const mode = $('#tl-mode').value, crop = $('#tl-crop').value, e = editor.engine;
       // 画面全体：道具欄・ズーム・試し書きも含めて、描いていたときの画面を描き直す
       this.screen = crop === 'screen';
+      // 切り替えても同じ場面のままにする：いまの位置を実際に描いていた時刻に直し、新しい時間軸でその時刻の位置へ。
+      // 画面全体では画面の様子の記録も時間軸に入り、手が止まっていた時間の詰め方が変わるので、位置をそのまま使うとずれる
+      const old = this.tl, atEnd = !old || this.head >= old.total, real = old && !atEnd ? TL.timelapse.realAt(old, this.head) : null;
       this.tl = TL.timelapse.build(editor.engine.events, { mode, screen: this.screen });
+      if (real != null) this.head = TL.timelapse.timeAt(this.tl, real);
       this.renderer = new TL.timelapse.Renderer(this.tl, { done: e });
       if (this.screen) {
         this.script = new TL.screen.Script(this.tl, { engine: e, doc: editor.doc, geo: TL.screen.measure() });
         this.painter = new TL.screen.Painter(this.script);
         this.rect = { x: 0, y: 0, w: this.script.W, h: this.script.H };
       } else this.rect = crop === 'content' ? TL.timelapse.contentRect(this.tl, e.width, e.height) : { x: 0, y: 0, w: e.width, h: e.height };
-      this.head = Math.min(this.head, this.tl.total);
+      this.head = atEnd ? this.tl.total : Math.min(this.head, this.tl.total);
       this.updateMeta();
       this.render();
     },

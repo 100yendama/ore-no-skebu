@@ -56,6 +56,37 @@ TL.timelapse = (() => {
     return { items, total: tau, sessions, events: src, moved, from: events.length };
   }
 
+  // 時間軸の位置 T を、実際に描いていた時刻（ms）に直す。線を引いている間はその線の中の時刻、
+  // 手が止まっていた間（詰めてある）は前後の操作の時刻の間を割合で埋める。範囲や内容を切り替えても同じ場面を見せるのに使う
+  function realAt(tl, T) {
+    const its = tl.items;
+    if (!its.length) return 0;
+    let i = 0;
+    while (i + 1 < its.length && its[i + 1].start <= T) i++;
+    const a = its[i], at = a.ev.t || 0;
+    if (T < a.start) return at;
+    if (T <= a.start + a.dur) return at + (T - a.start);
+    const b = its[i + 1];
+    if (!b) return at + a.dur;
+    const ta = a.start + a.dur, ra = at + a.dur, rb = Math.max(ra, b.ev.t || ra);
+    return b.start > ta ? ra + ((T - ta) / (b.start - ta)) * (rb - ra) : ra;
+  }
+
+  // realAt の逆：実際の時刻 real の場面が来る、時間軸の位置
+  function timeAt(tl, real) {
+    const its = tl.items;
+    if (!its.length) return 0;
+    let i = -1;
+    while (i + 1 < its.length && (its[i + 1].ev.t || 0) <= real) i++;
+    if (i < 0) return 0;
+    const a = its[i], at = a.ev.t || 0;
+    if (real <= at + a.dur) return a.start + (real - at);
+    const b = its[i + 1];
+    if (!b) return Math.min(tl.total, a.start + a.dur);
+    const ta = a.start + a.dur, ra = at + a.dur, rb = b.ev.t || ra;
+    return rb > ra ? ta + ((real - ra) / (rb - ra)) * (b.start - ta) : ta;
+  }
+
   // 描かれた範囲（消したものも含めて全ストロークの外接矩形）
   function contentRect(timeline, width, height, padRatio = 0.05) {
     let b = [Infinity, Infinity, -Infinity, -Infinity];
@@ -390,5 +421,5 @@ TL.timelapse = (() => {
     return h ? `${h}:${String(m).padStart(2, '0')}:${String(sec).padStart(2, '0')}` : `${m}:${String(sec).padStart(2, '0')}`;
   }
 
-  return { build, contentRect, Renderer, frameTimes, exportVideo, drawRibbon, formatMs, finalState };
+  return { build, contentRect, realAt, timeAt, Renderer, frameTimes, exportVideo, drawRibbon, formatMs, finalState };
 })();

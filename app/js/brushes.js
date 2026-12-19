@@ -195,6 +195,10 @@ TL.brushes = (() => {
     return [x0, y0, x1 - x0, y1 - y0];
   }
 
+  // NO_CLOSE：ここで作る Path2D は塗りにしか使わないので、図形を closePath で閉じない。
+  // 塗るときは閉じていない図形も自動で閉じて塗るので形は同じ。Chrome の Path2D は図形が多いと closePath が
+  // 1回ごとに遅くなり（全体で図形の数の2乗）、拡大表示で長い線の形を作るのに1本で何十ミリ秒もかかっていた
+
   // マスク（色つき・紙目適用済み・不透明度なし）を scratch に作り、矩形を返す
   function meshPath(stroke, upto) {
     // 三角形の向きを揃えて1つのパスにすると、nonzero 塗りで隙間なく合併できる
@@ -205,7 +209,7 @@ TL.brushes = (() => {
     for (let i = 0; i < n; i++) {
       let [ax, ay, bx, by, cx, cy] = t.subarray(i * 6, i * 6 + 6);
       if ((bx - ax) * (cy - ay) - (cx - ax) * (by - ay) < 0) { [bx, by, cx, cy] = [cx, cy, bx, by]; }
-      path.moveTo(ax, ay); path.lineTo(bx, by); path.lineTo(cx, cy); path.closePath();
+      path.moveTo(ax, ay); path.lineTo(bx, by); path.lineTo(cx, cy); // closePath は呼ばない（上の NO_CLOSE）
       b[0] = Math.min(b[0], ax, bx, cx); b[1] = Math.min(b[1], ay, by, cy);
       b[2] = Math.max(b[2], ax, bx, cx); b[3] = Math.max(b[3], ay, by, cy);
     }
@@ -281,7 +285,7 @@ TL.brushes = (() => {
           const ux = Math.cos(a + f), uy = Math.sin(a + f), vx = Math.cos(a - f), vy = Math.sin(a - f);
           // 円と同じ回り方にそろえる（重なった所が抜けないように）
           path.moveTo(lx + ux * lr, ly + uy * lr); path.lineTo(lx + vx * lr, ly + vy * lr);
-          path.lineTo(x + vx * r, y + vy * r); path.lineTo(x + ux * r, y + uy * r); path.closePath();
+          path.lineTo(x + vx * r, y + vy * r); path.lineTo(x + ux * r, y + uy * r); // closePath は呼ばない（NO_CLOSE）
         }
       }
       lx = x; ly = y; lr = r;
@@ -302,7 +306,7 @@ TL.brushes = (() => {
         if (i) out.lineTo(p[k], p[k + 1]); else out.moveTo(p[k], p[k + 1]);
         b[0] = Math.min(b[0], p[k]); b[1] = Math.min(b[1], p[k + 1]); b[2] = Math.max(b[2], p[k]); b[3] = Math.max(b[3], p[k + 1]);
       }
-      out.closePath();
+      // closePath は呼ばない（NO_CLOSE）
     });
     return isFinite(b[0]) ? { path, back, bbox: b } : null;
   }

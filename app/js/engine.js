@@ -51,6 +51,7 @@ TL.Engine = class Engine {
     this.undoStack = [];
     this.redoStack = [];
     this.events = [];
+    this.rev = 0;           // 絵に関わる操作の数（画面の様子の記録では増えない）。中身が変わったかどうかの目印
     this.scratch = null;
   }
 
@@ -66,6 +67,7 @@ TL.Engine = class Engine {
 
   apply(ev) {
     this.events.push(ev);
+    if (ev.type !== 'screen') this.rev++;
     switch (ev.type) {
       case 'init': {
         this.width = ev.width; this.height = ev.height; this.bg = ev.bg || '#ffffff';

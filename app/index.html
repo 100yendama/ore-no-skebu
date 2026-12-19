@@ -113,7 +113,6 @@
       <div id="stage" class="stage"></div>
 
       <aside id="layers-panel" class="layers" aria-label="レイヤー">
-        <ol id="layer-list" class="layer-list" role="listbox" aria-label="レイヤー一覧"></ol>
         <div class="paper-row" role="group" aria-labelledby="paper-label">
           <span id="paper-label" class="paper-label">紙の色</span>
           <span id="paper-colors" class="paper-colors"></span>
@@ -128,6 +127,11 @@
           <button id="layer-down" class="quiet" title="ひとつ下へ">下へ</button>
           <button id="layer-clear" class="quiet">消去</button>
           <button id="layer-del" class="quiet danger">削除</button>
+        </div>
+        <ol id="layer-list" class="layer-list" role="listbox" aria-label="レイヤー一覧"></ol>
+        <div id="layer-preview" class="layer-preview" title="絵の全体。レイヤーにカーソルを乗せると、そのレイヤーだけを見せます">
+          <canvas id="layer-preview-canvas" class="layer-preview-canvas" aria-label="絵の全体の縮小図"></canvas>
+          <span id="layer-preview-label" class="layer-preview-label" hidden></span>
         </div>
       </aside>
     </div>
