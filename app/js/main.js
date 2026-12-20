@@ -3,6 +3,9 @@
 
 (() => {
   const $ = (sel, root = document) => root.querySelector(sel);
+  // 日本語入力の変換中に押したキー（変換を確定する Enter など）。入力欄の決定や取り消しには使わない
+  //（Safari は確定の Enter で isComposing が false になるので、keyCode 229 でも見分ける）
+  const composing = (e) => e.isComposing || e.keyCode === 229;
   const el = (tag, attrs = {}, children = []) => {
     const n = document.createElement(tag);
     for (const [k, v] of Object.entries(attrs)) {
@@ -323,7 +326,7 @@
       ph.addEventListener('input', () => this.setPngSize((+ph.value * this.engine.width) / this.engine.height, 'h'));
       for (const n of [pw, ph]) {
         n.addEventListener('change', () => this.setPngSize(this.pngSize[0]));
-        n.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); n.blur(); } }); // 大きさを決めただけで保存しない
+        n.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !composing(e)) { e.preventDefault(); n.blur(); } }); // 大きさを決めただけで保存しない
       }
       $('#dlg-png').addEventListener('close', () => {
         const v = $('#dlg-png').returnValue;
@@ -331,6 +334,8 @@
       });
       $('#btn-timelapse').onclick = () => timelapse.open();
       $('#doc-title').addEventListener('change', (e) => this.rename(e.target.value));
+      // 名前の欄では、変換を確定する Enter で決めたり、新しい絵を作ったりしない（ブラウザによっては決まってしまうため）
+      for (const n of [$('#doc-title'), $('#new-name')]) n.addEventListener('keydown', (e) => { if (e.key === 'Enter' && composing(e)) { e.preventDefault(); e.stopPropagation(); } });
       $('#layer-add').onclick = () => this.addLayer();
       $('#layer-del').onclick = () => this.deleteLayer();
       $('#layer-up').onclick = () => this.moveLayer(+1);
@@ -1047,7 +1052,12 @@
           input.focus(); input.select();
           const done = () => { const v = input.value.trim(); if (v && v !== L.name) this.layerProps(id, { name: v }); else this.renderLayers(); };
           input.addEventListener('blur', done, { once: true });
-          input.addEventListener('keydown', (k) => { k.stopPropagation(); if (k.key === 'Enter') input.blur(); if (k.key === 'Escape') { input.value = L.name; input.blur(); } });
+          input.addEventListener('keydown', (k) => {
+            k.stopPropagation();
+            if (composing(k)) return;
+            if (k.key === 'Enter') input.blur();
+            if (k.key === 'Escape') { input.value = L.name; input.blur(); }
+          });
           input.addEventListener('click', (k) => k.stopPropagation());
         };
         const row = el('li', { class: 'layer-row', role: 'option', 'aria-selected': String(selected), tabindex: 0, 'data-layer': id,

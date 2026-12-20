@@ -1,4 +1,4 @@
-// レイヤー：名前を変える（選択中の名前をクリック／ダブルクリック）・ドラッグで並べ替える
+// レイヤー：名前を変える（選択中の名前をクリック／ダブルクリック・日本語入力の確定の Enter では決めない）・ドラッグで並べ替える
 import { chromium } from 'playwright-core';
 import { pathToFileURL } from 'node:url';
 const browser = await chromium.launch({ executablePath: '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', headless: true });
@@ -29,6 +29,20 @@ await page.fill('.layer-rename', '色塗り');
 await page.keyboard.press('Enter');
 await page.waitForTimeout(100);
 check('Enter で名前が変わる', (await names())[0] === '色塗り', (await names()).join());
+// 日本語入力で変換を確定する Enter では、まだ決めない（そのあとの Enter で決まる）
+{
+  const ime = await ctx.newCDPSession(page);
+  await page.click('.layer-row[aria-selected="true"] .layer-name');
+  await page.keyboard.press('Meta+a'); await page.keyboard.press('Backspace');
+  await ime.send('Input.imeSetComposition', { text: 'いろぬり', selectionStart: 4, selectionEnd: 4 });
+  await ime.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 229, nativeVirtualKeyCode: 229 });
+  await ime.send('Input.insertText', { text: '色塗り' });
+  await ime.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
+  await page.waitForTimeout(100);
+  check('変換を確定する Enter では名前を決めない', await page.isVisible('.layer-rename') && await page.inputValue('.layer-rename') === '色塗り');
+  await page.keyboard.press('Enter'); await page.waitForTimeout(100);
+  check('そのあとの Enter で名前が決まる', (await names())[0] === '色塗り', (await names()).join());
+}
 
 // 選ばれていない行の名前をクリック → 選ぶだけ
 await page.click('.layer-row:nth-child(3) .layer-name');
