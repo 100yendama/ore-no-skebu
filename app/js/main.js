@@ -31,6 +31,7 @@
   ];
 
   const RECENT_MAX = 24; // 最近使った色を残す数（8色 × 3行）
+  const PRESET_MAX = 7;  // よく使う線を覚えておく数（「元」と合わせて横4つ × 2行）
 
   const ICONS = {
     pencil: '<path d="M5 19l2.2-6.6L16.8 2.8a1.6 1.6 0 0 1 2.3 0l2.1 2.1a1.6 1.6 0 0 1 0 2.3L11.6 16.8z"/><path d="M7.2 12.4l4.4 4.4"/><path d="M5 19l1.6-.5"/>',
@@ -213,6 +214,8 @@
     texture: 'pencil',
     // 太さ・濃さはペンの質感をまたいで共通。消しゴムだけ別に覚える
     recent: [],  // 最近使った色 [{ c, t: 最後に使った時刻 }]。並びは追加した順（新しいものが先頭）
+    // よく使う線。list は最近使った順（先頭が新しい）。on は今選んでいるもの、orig は選ぶ前の設定（「元」）
+    presets: { list: [], on: null, orig: null },
     prefs: { draw: { size: 4, opacity: 0.9 }, eraser: { size: 28 } },
     active: null,
     layersOpen: true,
@@ -232,6 +235,10 @@
       this.tool.color = localStorage.getItem('tl.color') || this.tool.color;
       try { this.recent = JSON.parse(localStorage.getItem('tl.recentColors') || '[]').filter((r) => /^#[0-9a-f]{6}$/.test(r?.c)).slice(0, RECENT_MAX); } catch (_) { /* 空のまま */ }
       try { Object.assign(this.taperUI, JSON.parse(localStorage.getItem('tl.taper') || '{}')); } catch (_) { /* 既定値のまま */ }
+      try {
+        const p = JSON.parse(localStorage.getItem('tl.presets') || 'null');
+        if (p && Array.isArray(p.list)) this.presets = { list: p.list.filter(validPreset).slice(0, PRESET_MAX), on: p.on ?? null, orig: validPreset(p.orig) ? p.orig : null };
+      } catch (_) { /* 空のまま */ }
       this.tool.taper = [taperPx(this.taperUI.in), taperPx(this.taperUI.out)];
       const stab = localStorage.getItem('tl.stabilizer');
       if (stab !== null && +stab >= 0 && +stab <= 100) this.stabUI = +stab;
@@ -347,12 +354,20 @@
       for (const key of ['in', 'out']) {
         const input = $(`#taper-${key}`);
         input.addEventListener('input', () => {
+          if (this.styling()) { // 選んだ線の入り・抜きを変える（もう片方は今の線のまま）
+            const ss = this.selStyle(), tp = [...(ss?.taper || [0, 0])];
+            tp[key === 'in' ? 0 : 1] = taperPx(+input.value);
+            this.applyStyle({ taper: tp }, true);
+            return;
+          }
           this.taperUI[key] = +input.value;
           this.tool.taper = [taperPx(this.taperUI.in), taperPx(this.taperUI.out)];
           localStorage.setItem('tl.taper', JSON.stringify(this.taperUI));
           this.syncRail();
         });
+        input.addEventListener('change', () => this.finishLive());
       }
+      $('#preset-add').addEventListener('click', () => this.addPreset());
       const stabInput = $('#stabilizer');
       stabInput.addEventListener('input', () => {
         this.stabUI = +stabInput.value;
@@ -421,10 +436,10 @@
         return false;
       }
       part = { ...part };
-      if (!v.pts) { delete part.brush; delete part.size; } // 塗りつぶし・取り込んだ線は色と濃さだけ
+      if (!v.pts) { delete part.brush; delete part.size; delete part.taper; } // 塗りつぶし・取り込んだ線は色と濃さだけ
       this._retract();
-      const base = this.selStyle(), after = TL.Engine.restyled({ ...base, size: part.size ?? base.size }, part);
-      if (!Object.keys(part).length || TL.Selection.styleKey(after) === TL.Selection.styleKey(base)) { this.syncRail(); return false; }
+      const base = this.selStyle();
+      if (!Object.keys(part).length || sameStyle(base, part)) { this.syncRail(); return false; }
       const ev = { type: 'restyle', id: TL.uid(), t: Date.now(), targets: this.view.sel.styleTargets(), style: part };
       if (live) {
         this._live = { ev, redo: [...this.engine.redoStack] };
@@ -562,6 +577,117 @@
       this.syncRail();
     },
 
+    // ---- よく使う線 ----
+    // 質感・色・太さ・濃さ・入り抜きをまとめて覚えておき、押すとその設定に切り替える。
+    // 「元」は、よく使う線を選ぶ前の設定。選んでいる線から別の線に替えても「元」はそのまま。
+    // 選んでから設定を変えていたら、別の線（や「元」以外）に替えるときに、変えたあとの設定を「元」にする（変えた分を失わないように）
+    penSettings() {
+      return { tex: this.texture, color: this.tool.color, size: this.prefs.draw.size, opacity: this.prefs.draw.opacity, ti: this.taperUI.in, to: this.taperUI.out };
+    },
+    // 選んでいる線の描き方（線でないものは色と濃さだけ、残りはペンの設定）。混ざっているときは null
+    selSettings() {
+      const ss = this.selStyle();
+      if (!ss) return null;
+      if (!ss.pts) return { ...this.penSettings(), color: ss.color, opacity: ss.opacity };
+      const tp = ss.taper || [0, 0];
+      return { tex: TEX_OF[ss.brush] || 'pen', color: ss.color, size: ss.size, opacity: ss.opacity, ti: Math.round(sliderFromTaper(tp[0])), to: Math.round(sliderFromTaper(tp[1])) };
+    },
+    // 「元」のタイルに出す設定
+    origSettings() { return this.presets.on != null && this.presets.orig ? this.presets.orig : this.penSettings(); },
+    savePresets() { localStorage.setItem('tl.presets', JSON.stringify(this.presets)); },
+
+    addPreset() {
+      if (this.styling() && !this.selStyle()) { notify('描き方のちがう線が混ざっているので登録できません。同じ描き方の線だけを選んでください。', 5000); return; }
+      const s = (this.styling() && this.selSettings()) || this.penSettings(), P = this.presets;
+      const i = P.list.findIndex((p) => samePreset(p, s));
+      const item = i >= 0 ? P.list.splice(i, 1)[0] : { id: TL.uid(), ...pickPreset(s) };
+      P.list.unshift(item);
+      const out = P.list.splice(PRESET_MAX);
+      if (out.some((p) => p.id === P.on)) { P.on = null; P.orig = null; }
+      this.savePresets();
+      this.syncRail();
+      if (i < 0 && out.length) notify('いちばん長く使っていない線を外して登録しました。');
+    },
+
+    choosePreset(id) {
+      const P = this.presets, s = id == null ? this.origSettings() : P.list.find((p) => p.id === id);
+      if (!s) return;
+      if (id != null) { P.list.splice(P.list.indexOf(s), 1); P.list.unshift(s); }
+      // 線を選んでいる間は、選んだ線をその描き方にする（ペンの設定と「元」は変えない）
+      if (this.styling()) {
+        this.applyStyle({ brush: s.tex, color: s.color, size: s.size, opacity: s.opacity, taper: [taperPx(s.ti), taperPx(s.to)] });
+        this.noteColor(s.color);
+        this.savePresets();
+        this.syncRail();
+        return;
+      }
+      const cur = this.penSettings();
+      if (id != null) {
+        const on = P.list.find((p) => p.id === P.on);
+        if (P.on == null || !on || !samePreset(cur, on)) P.orig = pickPreset(cur);
+      }
+      P.on = id;
+      if (id == null) P.orig = null;
+      this.setPenSettings(s);
+      this.savePresets();
+    },
+
+    deletePreset(id) {
+      const P = this.presets;
+      P.list = P.list.filter((p) => p.id !== id);
+      if (P.on === id) { P.on = null; P.orig = null; } // 今の設定がそのまま「元」になる
+      this.savePresets();
+      this.syncRail();
+    },
+
+    // ペンの設定をまとめて替える。ペンか塗りつぶしを使っていればそのまま、ほかの道具ならペンに持ち替える
+    setPenSettings(s) {
+      this.texture = s.tex; localStorage.setItem('tl.texture', s.tex);
+      this.tool.color = s.color; localStorage.setItem('tl.color', s.color);
+      this.prefs.draw = { size: s.size, opacity: s.opacity }; localStorage.setItem('tl.toolPrefs', JSON.stringify(this.prefs));
+      this.taperUI = { in: s.ti, out: s.to }; localStorage.setItem('tl.taper', JSON.stringify(this.taperUI));
+      this.tool.taper = [taperPx(s.ti), taperPx(s.to)];
+      this.noteColor(s.color);
+      this.setTool(this.tool.id === 'pen' || this.tool.id === 'fill' ? this.tool.id : 'pen');
+    },
+
+    // タイルに並べるもの：「元」と覚えている線。光らせるのは、今の設定と同じもの
+    presetTiles() {
+      const P = this.presets;
+      if (!P.list.length) return { tiles: [], on: -1 };
+      const tiles = [this.origSettings(), ...P.list];
+      let on = -1;
+      if (this.styling()) { const s = this.selSettings(); if (s) on = P.list.findIndex((p) => samePreset(p, s)) + 1 || -1; }
+      else if (P.on == null) on = 0;
+      else { const i = P.list.findIndex((p) => p.id === P.on); if (i >= 0 && samePreset(P.list[i], this.penSettings())) on = i + 1; }
+      return { tiles, on };
+    },
+
+    // 画面全体のタイムラプス用：並んでいるタイル（質感|色|太さ|濃さ|入り|抜き を ; でつなぐ）と、光っているタイル
+    presetUI() {
+      const { tiles, on } = this.presetTiles();
+      return { pz: tiles.map((s) => [s.tex, s.color, Math.round(s.size * 10) / 10, Math.round(s.opacity * 100) / 100, Math.round(s.ti), Math.round(s.to)].join('|')).join(';'), pzOn: on };
+    },
+
+    renderPresets() {
+      const { tiles, on } = this.presetTiles(), list = $('#preset-list');
+      const key = JSON.stringify([tiles.map(pickPreset), this.presets.list.map((p) => p.id), on]);
+      if (key === this._presetKey) return;
+      this._presetKey = key;
+      const dpr = window.devicePixelRatio || 1;
+      list.replaceChildren(...tiles.map((s, i) => {
+        const orig = i === 0, id = orig ? null : s.id;
+        const c = el('canvas');
+        const tip = `${orig ? '元の設定に戻す' : 'この線にする'}（${presetDesc(s)}）`;
+        const node = el('div', { class: 'preset', 'aria-current': i === on ? 'true' : 'false' }, [
+          el('button', { class: 'preset-btn', title: tip, 'aria-label': tip, onclick: () => this.choosePreset(id) }, [c, orig ? el('span', { class: 'preset-tag', text: '元' }) : null]),
+          orig ? null : el('button', { class: 'preset-del', title: 'この線を消す', 'aria-label': 'この線を消す', text: '×', onclick: () => this.deletePreset(id) }),
+        ]);
+        requestAnimationFrame(() => paintPreset(c, s, dpr)); // 並べて大きさが決まってから描く
+        return node;
+      }));
+    },
+
     savePrefs() {
       if (this.tool.id === 'eraser') this.prefs.eraser.size = this.tool.size;
       else if (this.tool.id === 'pen' || this.tool.id === 'fill' || this.tool.id === 'select') this.prefs.draw = { size: this.tool.size, opacity: this.tool.opacity };
@@ -591,11 +717,12 @@
       $('#size-value').textContent = ss && !line ? '—' : sizeLabel(size);
       $('#opacity-value').textContent = erase ? '—' : `${Math.round(op * 100)}%`;
       for (const key of ['in', 'out']) {
-        const input = $(`#taper-${key}`), v = this.taperUI[key], px = taperPx(v);
-        input.value = v;
-        input.disabled = !isBrush || erase;
+        const input = $(`#taper-${key}`);
+        const px = ss ? (ss.taper?.[key === 'in' ? 0 : 1] || 0) : taperPx(this.taperUI[key]);
+        if (!dragging(input)) input.value = ss ? sliderFromTaper(px) : this.taperUI[key];
+        input.disabled = ss ? !line : !isBrush || erase;
         const label = $(`#taper-${key}-value`);
-        label.textContent = erase ? '—' : taperLabel(px);
+        label.textContent = erase || (ss && !line) ? '—' : taperLabel(px);
         label.title = erase ? '消しゴムには効きません' : px > 0 ? `絵の上で約${Math.round(px)}px（太さと同じ単位）` : '';
       }
       $('#stabilizer').value = this.stabUI;
@@ -604,6 +731,7 @@
       this.drawStrokePreview();
       $('#current-color').style.background = color;
       this.renderPaper();
+      this.renderPresets();
       this.noteUI?.();
     },
 
@@ -719,12 +847,18 @@
       this.writer.append(ev);
     },
 
+    // 左の欄に見えている値を記録する。線を選んでいる間は選んだ線の描き方
+    // （sel: 1 手で引いた線、2 塗りつぶしなど色と濃さだけ変えられるもの、3 描き方が混ざっていて変えられない）
     uiState() {
-      const t = this.tool;
+      const t = this.tool, ss = this.selStyle();
+      const sel = !this.styling() ? 0 : !ss ? 3 : ss.pts ? 1 : 2, line = sel === 1;
+      const tp = line ? (ss.taper || [0, 0]).map((l) => Math.round(sliderFromTaper(l) * 10) / 10) : null;
       return {
-        tool: t.id, sel: this.styling() ? 1 : 0, tex: this.texture, color: t.color, size: t.size, opacity: Math.round(t.opacity * 100) / 100,
-        ti: this.taperUI.in, to: this.taperUI.out, stab: this.stabUI, active: this.active, layers: this.layersOpen,
+        tool: t.id, sel, tex: line ? TEX_OF[ss.brush] || 'pen' : this.texture, color: ss ? ss.color : t.color,
+        size: line ? ss.size : t.size, opacity: Math.round((ss ? ss.opacity : t.opacity) * 100) / 100,
+        ti: tp ? tp[0] : this.taperUI.in, to: tp ? tp[1] : this.taperUI.out, stab: this.stabUI, active: this.active, layers: this.layersOpen,
         recent: this.recent.map((r) => r.c).join(' '), name: this.doc?.name || '',
+        ...this.presetUI(),
       };
     },
 
@@ -1109,6 +1243,31 @@
   // 太さスライダーは対数目盛り（0..100 → 0.5..120px）
   // 入り・抜き：スライダー 0–100 → 絵の上の px（0–240、短い側を細かく調整できるよう2乗）
   const taperPx = (v) => Math.round(240 * (v / 100) ** 2 * 10) / 10;
+  const sliderFromTaper = (px) => Math.min(100, Math.max(0, 100 * Math.sqrt(px / 240)));
+  // よく使う線の中身（質感・色・太さ・濃さ・入り抜きのスライダー値）
+  const pickPreset = (s) => ({ tex: s.tex, color: s.color, size: s.size, opacity: s.opacity, ti: s.ti, to: s.to });
+  const validPreset = (s) => !!s && TEXTURES.some((t) => t.id === s.tex) && /^#[0-9a-f]{6}$/i.test(s.color) && s.size > 0 && s.opacity > 0 && s.ti >= 0 && s.to >= 0;
+  const samePreset = (a, b) => a.tex === b.tex && String(a.color).toLowerCase() === String(b.color).toLowerCase()
+    && Math.round(a.size * 10) === Math.round(b.size * 10) && Math.round(a.opacity * 100) === Math.round(b.opacity * 100)
+    && Math.round(a.ti) === Math.round(b.ti) && Math.round(a.to) === Math.round(b.to);
+  const presetDesc = (s) => [TEXTURES.find((t) => t.id === s.tex)?.label, s.color, sizeLabel(s.size), `${Math.round(s.opacity * 100)}%`,
+    s.ti > 0 ? `入り${taperLabel(taperPx(s.ti))}` : null, s.to > 0 ? `抜き${taperLabel(taperPx(s.to))}` : null].filter(Boolean).join('・');
+  // タイルの見本。太い線は細くして収める（違いが見分けられる太さまで）。白に近い色は灰色の上に描く
+  const presetBg = (c) => { const n = parseInt(c.slice(1), 16); return 0.299 * (n >> 16) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255) > 225 ? '#dfe3e7' : '#fff'; };
+  function paintPreset(c, s, dpr) {
+    const w = Math.round(c.clientWidth * dpr), h = Math.round(c.clientHeight * dpr);
+    if (!w || !h) return;
+    c.width = w; c.height = h;
+    TL.screen.paintSample(c, { id: 'pen', brush: s.tex, color: s.color, size: s.size, opacity: s.opacity, taper: [taperPx(s.ti), taperPx(s.to)] }, Math.min(1, 10 / s.size), presetBg(s.color), dpr);
+  }
+  // 変えようとしている項目が、選んだ線の今の描き方と同じか（同じなら記録しない）
+  const sameStyle = (v, part) => Object.entries(part).every(([k, x]) => {
+    if (k === 'color') return String(x).toLowerCase() === String(v.color).toLowerCase();
+    if (k === 'size') return Math.round(x * 10) === Math.round(v.size * 10);
+    if (k === 'opacity') return Math.round(x * 100) === Math.round((v.opacity ?? 1) * 100);
+    if (k === 'taper') { const t = v.taper || [0, 0]; return x.every((l, i) => Math.round(l * 10) === Math.round(t[i] * 10)); }
+    return x === v[k];
+  });
   // 手ぶれ補正：スライダー 0–100 → 前後ならしの幅（画面 px）。50 で約12、75 で約29、100 で 55
   const stabSigma = (v) => 55 * (v / 100) ** 2.2;
   const stabLabel = (v) => (v < 25 ? '弱め' : v < 60 ? 'ふつう' : v < 85 ? '強め' : '最大');

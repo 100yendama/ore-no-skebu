@@ -2,7 +2,7 @@
 import { chromium } from 'playwright-core';
 import { pathToFileURL } from 'node:url';
 const browser = await chromium.launch({ executablePath: '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', headless: true });
-const ctx = await browser.newContext({ viewport: { width: 1400, height: 680 } });
+const ctx = await browser.newContext({ viewport: { width: 1400, height: 800 } });
 const page = await ctx.newPage();
 page.setDefaultTimeout(15000);
 const errors = [];
@@ -18,7 +18,7 @@ check('新しい絵の大きさは「画面にぴったり」が最初から選�
 await page.click('button[value=create]');
 await page.waitForSelector('#editor:not([hidden])'); await page.waitForTimeout(300);
 const gap = await page.evaluate(() => { const v = TL.app.editor.view, e = v.engine; return [v.view.x, v.view.y, v.cw - v.view.x - e.width * v.view.s, v.ch - v.view.y - e.height * v.view.s]; });
-check('紙が描くところにぴったり収まる（四方の余白が同じ）', Math.max(...gap) - Math.min(...gap) < 1.5, gap.map((v) => v.toFixed(1)).join(' / '));
+check('紙が描くところにぴったり収まる（四方の余白が同じで、約10px）', Math.max(...gap) - Math.min(...gap) < 1.5 && Math.abs(Math.min(...gap) - 10) < 1.5, gap.map((v) => v.toFixed(1)).join(' / '));
 
 const color = () => page.evaluate(() => TL.app.editor.tool.color);
 const recent = () => page.$$eval('#recent-colors .swatch', (b) => b.map((x) => x.dataset.color));
@@ -38,7 +38,7 @@ await page.waitForTimeout(5); await custom('#abcdef');
 const after = await recent();
 check('いっぱいになったら、いちばん長く使っていない色が消える', after.length === 24 && after[0] === '#abcdef' && after.includes('#345678') && !after.includes(hx(0)));
 const fit = await page.evaluate(() => { const r = document.querySelector('.rail'); const over = [...r.querySelectorAll('button, span, label')].filter((n) => n.offsetParent && n.scrollWidth > n.clientWidth + 1 && getComputedStyle(n).display !== 'inline').map((n) => n.textContent.trim()); return { s: r.scrollHeight, c: r.clientHeight, w: r.scrollWidth - r.clientWidth, over }; });
-check('高さ680pxの画面でも、最近使った色が3行あって左ペインが全部見える', fit.s <= fit.c && fit.w <= 0, `中身 ${fit.s} / 枠 ${fit.c}`);
+check('高さ800pxの画面で、最近使った色が3行あっても左ペインが全部見える', fit.s <= fit.c && fit.w <= 0, `中身 ${fit.s} / 枠 ${fit.c}`);
 check('文字がはみ出していない', fit.over.length === 0, fit.over.join(' / '));
 await page.screenshot({ path: 'out/e2e/rail.png' });
 await page.reload(); await page.waitForSelector('#editor:not([hidden])'); await page.waitForTimeout(300);

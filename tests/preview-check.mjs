@@ -44,7 +44,7 @@ await page.click('#swatches .swatch[data-color="#1d1f22"]');
 await dr([[400, 300], [800, 320], [760, 600]]);
 await page.click('#layer-add');
 await page.click('#swatches .swatch[data-color="#b3261e"]');
-await dr([[450, 500], [900, 450]]);
+await dr([[450, 500], [900, 450], [880, 650], [520, 640]]);
 await page.mouse.move(700, 200); await frame(); await frame();
 let v = await look();
 check('ふだんは絵の全体（黒も赤も）', v.black > 20 && v.red > 20 && v.label === null, JSON.stringify(v));

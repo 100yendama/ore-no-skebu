@@ -54,6 +54,7 @@ const rail = () => page.evaluate(() => ({
   dis: { tex: document.querySelector('.texture-btn').disabled, size: document.querySelector('#size').disabled, opacity: document.querySelector('#opacity').disabled, taper: document.querySelector('#taper-in').disabled },
 }));
 const pen = () => page.evaluate(() => ({ color: TL.app.editor.tool.color, tex: TL.app.editor.texture, ...TL.app.editor.prefs.draw }));
+const TL_taperPx = (v) => Math.round(240 * (v / 100) ** 2 * 10) / 10;
 const BLACK = '#1d1f22', BLUE = '#3f8fc4', RED = '#b3261e', GREEN = '#7fae4b';
 
 // 黒で2本（A, B）、青で1本（C）。どれも なめらか・濃さ 100%
@@ -75,7 +76,7 @@ await page.keyboard.press('s');
 await click(600, 300); await frame();
 let r = await rail();
 check('A を選ぶと、左に A の描き方（黒・なめらか・100%）が出る', r.n === 1 && r.color === BLACK && r.tex === 'pen' && r.opacity === '100%', JSON.stringify(r));
-check('質感・太さ・濃さが変えられる（入り抜きは変えられない）', !r.dis.tex && !r.dis.size && !r.dis.opacity && r.dis.taper);
+check('質感・太さ・濃さ・入り抜きが変えられる', !r.dis.tex && !r.dis.size && !r.dis.opacity && !r.dis.taper);
 const before = await pix(600, 300);
 await color(GREEN); await frame();
 let a = await shownOf(0);
@@ -139,6 +140,27 @@ await color(GREEN); await frame();
 check('混ざっているときに色を押しても変わらず、選んだまま', await restyles() === n1 && (await shownOf(2)).color === BLUE && (await rail()).n === 3 && (await rail()).tool === 'select');
 await page.keyboard.press('Escape');
 
+// 入り・抜き：C を選んで入りを変えると、C の入りだけが変わる（ペンの入り抜きは変わらない）
+await click(600, 540); await frame();
+r = await rail();
+const taperPen = await page.evaluate(() => ({ ...TL.app.editor.taperUI }));
+check('C を選ぶと入り・抜きも変えられる', r.n === 1 && !r.dis.taper && (await page.$eval('#taper-in-value', (e) => e.textContent)) === 'なし', JSON.stringify(r));
+const n2 = await restyles();
+await page.$eval('#taper-in', (el) => { el.focus(); for (const v of [30, 50, 60]) { el.value = v; el.dispatchEvent(new Event('input', { bubbles: true })); } el.dispatchEvent(new Event('change', { bubbles: true })); });
+await frame();
+let cv = await page.evaluate(() => { const e = TL.app.editor.engine, ev = e.events.filter(TL.isMark)[2]; return TL.Engine.shown(e.ops.get(ev.id)).taper; });
+check('入りを動かすと C の入りが変わり、記録は1回', cv && Math.abs(cv[0] - TL_taperPx(60)) < 0.01 && cv[1] === 0 && await restyles() === n2 + 1, JSON.stringify(cv));
+check('記録は入り抜きだけを変える操作', JSON.stringify(await lastStyle()) === JSON.stringify({ taper: [TL_taperPx(60), 0] }), JSON.stringify(await lastStyle()));
+check('左の入りの表示も変わる', (await page.$eval('#taper-in-value', (e) => e.textContent)) === 'ふつう');
+check('ペンの入り・抜きは変わらない', JSON.stringify(await page.evaluate(() => ({ ...TL.app.editor.taperUI }))) === JSON.stringify(taperPen));
+await page.evaluate(() => TL.app.editor._flushUI());
+const ui = await page.evaluate(() => TL.app.editor.engine.events.filter((e) => e.type === 'screen' && e.k === 'ui').at(-1));
+check('画面全体のタイムラプス用に、選んだ線の入りを記録する', ui.ti === 60, JSON.stringify(ui));
+await page.click('#btn-undo'); await frame();
+cv = await page.evaluate(() => { const e = TL.app.editor.engine, ev = e.events.filter(TL.isMark)[2]; return TL.Engine.shown(e.ops.get(ev.id)).taper; });
+check('取り消すと入りがなくなる', !cv);
+await page.keyboard.press('Escape');
+
 // 太さごと拡大したあとに変えると、太さは今の設定になる。そのあと太さごと縮めると、今の太さから縮む
 const sz = await page.evaluate(() => {
   const e = new TL.Engine({ render: false });
@@ -152,15 +174,22 @@ const sz = await page.evaluate(() => {
   const c = TL.Engine.shown(e.ops.get('s')).size;
   e.apply({ type: 'undo', t: 5, target: 'x2' }); e.apply({ type: 'undo', t: 6, target: 'r' });
   const d = TL.Engine.shown(e.ops.get('s'));
+  // 入り抜き：変えたあとに2倍にすると、入り抜きも2倍になる
+  e.apply({ type: 'restyle', id: 'r3', t: 6.1, targets: ['s'], style: { taper: [10, 4] } });
+  e.apply({ type: 'transform', id: 'x3', t: 6.2, targets: ['s'], m: [2, 0, 0, 2, 0, 0], keepWidth: true });
+  const tp = TL.Engine.shown(e.ops.get('s')).taper;
+  e.apply({ type: 'restyle', id: 'r4', t: 6.3, targets: ['s'], style: { taper: [0, 0] } });
+  const tp0 = TL.Engine.shown(e.ops.get('s')).taper;
   // 塗りつぶしは色と濃さだけ
   e.apply({ type: 'fill', id: 'f', t: 7, layer: 'L', color: '#00ff00', opacity: 1, poly: new Float32Array([2, 0, 0, 0, 0, 0]), rings: [3], front: 1, dur: 0 });
-  e.apply({ type: 'restyle', id: 'r2', t: 8, targets: ['f'], style: { brush: 'soft', color: '#0000ff', size: 10, opacity: 0.5 } });
+  e.apply({ type: 'restyle', id: 'r2', t: 8, targets: ['f'], style: { brush: 'soft', color: '#0000ff', size: 10, opacity: 0.5, taper: [5, 5] } });
   const f = TL.Engine.shown(e.ops.get('f'));
-  return { a, b, c, d: [d.size, d.color, d.brush], f: [f.color, f.opacity, f.size, f.brush] };
+  return { a, b, c, d: [d.size, d.color, d.brush], f: [f.color, f.opacity, f.size, f.brush, f.taper], tp, tp0 };
 });
 check('拡大で 8 → 変えると 10 → 半分に縮めると 5', sz.a === 8 && sz.b === 10 && sz.c === 5, JSON.stringify(sz));
 check('取り消すと拡大しただけの線に戻る', sz.d[0] === 8 && sz.d[1] === '#000000' && sz.d[2] === 'pen');
-check('塗りつぶしは色と濃さだけが変わる', sz.f[0] === '#0000ff' && sz.f[1] === 0.5 && sz.f[2] === undefined && sz.f[3] === undefined, JSON.stringify(sz.f));
+check('入り抜きを変えてから2倍にすると入り抜きも2倍、なしにすると消える', JSON.stringify(sz.tp) === '[20,8]' && sz.tp0 === undefined, JSON.stringify(sz));
+check('塗りつぶしは色と濃さだけが変わる', sz.f[0] === '#0000ff' && sz.f[1] === 0.5 && sz.f[2] === undefined && sz.f[3] === undefined && sz.f[4] === undefined, JSON.stringify(sz.f));
 
 // 画面での塗りつぶし：丸を描いて中を塗り、塗りを選ぶと色と濃さだけ変えられる
 await tool('pen'); await color(BLACK); await setSlider('size', 30); await setSlider('opacity', 100);
@@ -171,7 +200,7 @@ check('塗りつぶしができた', await page.evaluate(() => TL.app.editor.eng
 await page.keyboard.press('s');
 await click(1050, 420); await frame();
 r = await rail();
-check('塗りを選ぶと、質感と太さは変えられず、濃さは変えられる', r.color === BLUE && r.dis.tex && r.dis.size && !r.dis.opacity && r.size === '—', JSON.stringify(r));
+check('塗りを選ぶと、質感・太さ・入り抜きは変えられず、濃さは変えられる', r.color === BLUE && r.dis.tex && r.dis.size && r.dis.taper && !r.dis.opacity && r.size === '—', JSON.stringify(r));
 await color(RED); await frame();
 const fv = await page.evaluate(() => { const e = TL.app.editor.engine, f = e.events.find((x) => x.type === 'fill'); return TL.Engine.shown(e.ops.get(f.id)); });
 check('塗りが赤になる', fv.color === RED && fv.opacity === 1 && !fv.brush, JSON.stringify({ c: fv.color, o: fv.opacity }));

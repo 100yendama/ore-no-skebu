@@ -5,7 +5,7 @@
 //   ・「線の太さを変えない」がオンなら座標だけを動かす。オフなら太さも一緒に拡大縮小する
 //   ・「消す」か Delete キー → 選んだ線を消す（delete 操作として記録する）
 //   ・「別のレイヤーへ」→ 選んだ線を、選んだレイヤーへ移す（relayer 操作として記録する）
-//   ・選んでいる間は、左の質感・色・太さ・濃さに選んだ線の描き方が出て、変えるとその場で選んだ線に当たる
+//   ・選んでいる間は、左の質感・色・太さ・濃さ・入り抜きに選んだ線の描き方が出て、変えるとその場で選んだ線に当たる
 //     （restyle 操作として記録する。main.js の applyStyle）。何本も選んだときは、みな同じ描き方の線のときだけ
 //   ・ドラッグを離すたびに transform 操作として記録する（取り消せる・タイムラプスに残る）
 'use strict';
@@ -474,7 +474,9 @@ TL.Selection = class Selection {
     const c = String(v.color || '').toLowerCase(), o = Math.round((v.opacity ?? 1) * 100);
     if (v.poly) return `fill|${c}|${o}`;
     if (v.tris) return `mesh|${c}|${o}`;
-    return `stroke|${v.brush}|${c}|${Math.round(v.size * 10)}|${o}`;
+    // 入り・抜きは拡大縮小で長さが変わるので、見た目の段階（短め・ふつう…）が同じなら同じ描き方とみなす
+    const tp = (v.taper || [0, 0]).map((l) => TL.ui.taperLabel(l)).join('/');
+    return `stroke|${v.brush}|${c}|${Math.round(v.size * 10)}|${o}|${tp}`;
   }
 
   // 選んだ線（消しゴムを除く）の描き方。みな同じならその見た目（線の記録の形）、混ざっていれば 'mixed'、なければ null

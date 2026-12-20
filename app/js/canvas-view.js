@@ -69,7 +69,7 @@ TL.CanvasView = class CanvasView {
     this.redraw();
   }
 
-  static MARGIN = 32; // 全体を表示したときの、紙のまわりの余白（画面 px）
+  static MARGIN = 10; // 全体を表示したときの、紙のまわりの余白（画面 px）。「画面にぴったり」の紙もこの余白で収まる大きさにする
 
   fit() {
     if (!this.engine || !this.cw) return;

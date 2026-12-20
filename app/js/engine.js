@@ -14,9 +14,10 @@
 //                 選んだ線の座標を x' = a x + c y + e, y' = b x + d y + f で動かす。
 //                 keepWidth なら線の太さはそのまま、そうでなければ太さも面積比の平方根で拡大縮小する。
 //                 元の線の記録は書き換えず、有効な transform を順に掛けた「見た目」（op.view）を描く。
-//   restyle      { id, targets: [stroke/mesh/fill id], style: {brush, color, size, opacity} }
-//                 選んだ線の描き方（質感・色・太さ・濃さ）を変える。transform と同じく元の記録は書き換えず、見た目に掛ける。
-//                 塗りつぶし・取り込んだ線は色と濃さだけを変える。太さは、それより前の拡大縮小に関係なくこの値にする
+//   restyle      { id, targets: [stroke/mesh/fill id], style: {brush?, color?, size?, opacity?, taper?} }
+//                 選んだ線の描き方（質感・色・太さ・濃さ・入り抜き）のうち、style にある項目だけを変える。
+//                 transform と同じく元の記録は書き換えず、見た目に掛ける。塗りつぶし・取り込んだ線は色と濃さだけを変える。
+//                 太さと入り抜き（[入り, 抜き] の長さ）は、それより前の拡大縮小に関係なくこの値にする
 //   delete       { id, targets: [stroke/mesh/fill id] }   選んだ線を消す。元の線の記録は残る
 //   relayer      { id, to, moves: [[元の id, 新しい id], ...], views? }   選んだ線を別のレイヤーへ移す。
 //                 元の線は消し、いまの見た目の写しを新しい id で移す先のいちばん下（レイヤーの消去より後）に入れる。
@@ -295,9 +296,14 @@ TL.Engine = class Engine {
     const v = { ...ev };
     const src = ev.tris || ev.poly || ev.pts, stride = ev.pts ? 4 : 2;
     const out = new Float32Array(src);
-    let size = ev.size, lk = 1;
+    let size = ev.size, taper = ev.taper || null;
     for (const x of xevs) {
-      if (x.style) { Engine.restyled(v, x.style); if (ev.pts && x.style.size != null) size = x.style.size; continue; }
+      if (x.style) {
+        Engine.restyled(v, x.style);
+        if (ev.pts && x.style.size != null) size = x.style.size;
+        if (ev.pts && x.style.taper) taper = x.style.taper;
+        continue;
+      }
       const [a, b, c, d, e, f] = x.m;
       for (let i = 0; i < out.length; i += stride) {
         const px = out[i], py = out[i + 1];
@@ -305,16 +311,16 @@ TL.Engine = class Engine {
         out[i + 1] = b * px + d * py + f;
       }
       const k = Math.sqrt(Math.abs(a * d - b * c));
-      lk *= k;
+      if (taper) taper = taper.map((l) => l * k); // 入り・抜きは線に沿った長さなので座標と一緒に伸び縮みする
       if (!x.keepWidth && size != null) size *= k;
     }
     if (ev.tris) v.tris = out; else if (ev.poly) v.poly = out; else v.pts = out;
     if (size != null) v.size = size;
-    if (ev.taper) v.taper = ev.taper.map((l) => l * lk); // 入り・抜きは線に沿った長さなので座標と一緒に伸び縮みする
+    if (taper && (taper[0] > 0 || taper[1] > 0)) v.taper = taper; else delete v.taper;
     return v;
   }
 
-  // 描き方を変える（太さは transformed で扱う）。質感は手で引いた線だけ、色と濃さはどれも
+  // 描き方を変える（太さと入り抜きは transformed で扱う）。質感は手で引いた線だけ、色と濃さはどれも
   static restyled(v, style) {
     if (style.color) v.color = style.color;
     if (style.opacity != null) v.opacity = style.opacity;

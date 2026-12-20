@@ -3,7 +3,8 @@
 //
 // 記録（操作ログの screen イベント。main.js と scratch.js が追記する。位置と大きさは画面 px）:
 //   { k: 'view', s, x, y, w, h, l, top, W, H }  表示倍率と位置、描くところの大きさ（w, h）と位置（l, top）、窓の大きさ（W, H）
-//   { k: 'ui', full?, tool?, sel?, tex?, color?, size?, opacity?, ti?, to?, stab?, active?, layers?, recent?, name? }
+//   { k: 'ui', full?, tool?, sel?, tex?, color?, size?, opacity?, ti?, to?, stab?, active?, layers?, recent?, name?, pz?, pzOn? }
+//        pz はよく使う線のタイル（'質感|色|太さ|濃さ|入り|抜き' を ; でつなぐ。先頭が「元」）、pzOn は光っているタイルの番号
 //        道具欄・レイヤー・題名のうち変わった項目だけ。full は作品を開いたときの全部入り（カーソルは動かさない）
 //   { k: 'scratch', op: 'open', x, y, w, h, px, py, pw, ph }  試し書きを開いた（紙の位置と大きさ、枠の位置と大きさ）
 //   { k: 'scratch', op: 'close' | 'clear' | 'undo' | 'redo' }
@@ -14,7 +15,7 @@
 window.TL = window.TL || {};
 
 TL.screen = (() => {
-  const UI0 = { tool: 'pen', sel: 0, tex: 'pencil', color: '#1d1f22', size: 4, opacity: 0.9, ti: 0, to: 0, stab: 50, active: null, layers: true, recent: '', name: '' };
+  const UI0 = { tool: 'pen', sel: 0, tex: 'pencil', color: '#1d1f22', size: 4, opacity: 0.9, ti: 0, to: 0, stab: 50, active: null, layers: true, recent: '', name: '', pz: '', pzOn: -1 };
   const TEX_OF = { pen: 'pen', pencil: 'pencil', soft: 'soft', marker: 'pen', charcoal: 'pencil' }; // 昔のブラシはいまの質感に読み替える
   const same = (a, b) => a === b || (typeof a === 'number' && typeof b === 'number' && Math.abs(a - b) < 1e-6);
   const lerp = (a, b, u) => a + (b - a) * u;
@@ -78,7 +79,7 @@ TL.screen = (() => {
       const recentShown = !q('#recent-block').hidden && recentFirst;
       const sw = [...document.querySelectorAll('#swatches .swatch')].map((b) => ({ c: b.dataset.color, ...rel(b, rail) }));
       const cr = rel(custom, rail);
-      const hint = [...document.querySelectorAll('.rail .hint')].at(-1);
+      const hint = [...document.querySelectorAll('.rail .hint')].at(-1), pz = q('#presets');
       const g = {
         font: getComputedStyle(document.body).fontFamily,
         nameFont: getComputedStyle(q('.topbar .app-name')).fontFamily,
@@ -101,7 +102,7 @@ TL.screen = (() => {
             const input = q('#' + id), head = input.closest('.slider').querySelector('.slider-head');
             return [id, { label: head.firstElementChild.textContent, name: rel(head.firstElementChild, rail), input: rel(input, rail), value: rel(head.lastElementChild, rail) }];
           })),
-          blocks: [...document.querySelectorAll('.rail .rail-block')].map((b) => rel(b, rail).y),
+          blocks: [...document.querySelectorAll('.rail .rail-block:not(.presets)')].map((b) => rel(b, rail).y),
           swatches: sw,
           custom: rel(q('#current-color'), rail), customLabel: rel(custom.querySelector('span:not(.current-color)'), rail),
           // 最近使った色：見出しと1つ目の色の位置（ほかの色を選ぶ行からの距離）。いま出ていなければ CSS の値から
@@ -109,6 +110,14 @@ TL.screen = (() => {
           recentTop: recentShown ? rel(recentFirst, rail).y - (cr.y + cr.h) : 7 + 16 + 3,
           pitch: sw.length > 8 ? sw[8].y - sw[0].y : 28, colPitch: sw.length > 1 ? sw[1].x - sw[0].x : 25.5,
           hint: hint.textContent, hintGap: 7, hintH: R(hint).height,
+          // よく使う線（色の案内の下。最近使った色の行数で上下する）：案内の下端からの区切り線、見出し・登録ボタン・1つ目のタイルは区切り線から
+          presets: (() => {
+            const blk = R(pz), top = blk.top, rr = (e) => { const r = R(e); return { x: r.left - rail.left, y: r.top - top, w: r.width, h: r.height }; };
+            const t0 = q('#preset-list .preset'), lab = rr(q('#presets-label')), add = rr(q('#preset-add'));
+            const iw = blk.width - parseFloat(getComputedStyle(pz).paddingLeft || 0) - parseFloat(getComputedStyle(pz).paddingRight || 0);
+            const tile = t0 ? rr(t0) : { x: lab.x, y: add.y + add.h + 6, w: (iw - 15) / 4, h: 40 };
+            return { gap: top - R(hint).bottom, label: lab, add, addText: q('#preset-add').textContent, tile, colPitch: tile.w + 5, rowPitch: tile.h + 5, labelText: q('#presets-label').textContent };
+          })(),
         },
         panel: {
           row: row ? rel(row, panel) : { x: 10, y: 8, w: 230, h: 40 },
@@ -273,6 +282,7 @@ TL.screen = (() => {
   // 道具欄などで変わった項目から、カーソルを持っていく部品を選ぶ
   function uiTarget(ch, ui) {
     const has = (k) => ch.includes(k);
+    if (has('pzOn') && ui.pzOn >= 0) return { ui: 'preset', i: ui.pzOn };
     if (has('tex') && ui.tool === 'pen') return { ui: 'texture', id: ui.tex };
     if (has('tool')) return { ui: 'tool', id: ui.tool };
     if (has('color')) return { ui: 'color', c: ui.color };
@@ -381,6 +391,18 @@ TL.screen = (() => {
       return this.railR({ x: s0.x + col * g.colPitch, y: base + g.recentTop + row * g.pitch, w: s0.w, h: s0.h });
     }
     layerRow(id) { const o = [...this.e.order].reverse(); return o.indexOf(id); }
+    // 色の案内の下端（最近使った色の行数で変わる）
+    hintBottom(ui) {
+      const R = this.g.rail, cc = this.railR(R.custom), cl = this.railR(R.customLabel), rec = this.recentList(ui);
+      let bottom = Math.max(cc.y + cc.h, cl.y + cl.h);
+      if (rec.length) { const last = this.recentR(rec.length - 1); bottom = last.y + last.h; }
+      return bottom + R.hintGap + R.hintH;
+    }
+    presetTop(ui) { return this.hintBottom(ui) + this.g.rail.presets.gap; }
+    presetR(i, ui) {
+      const P = this.g.rail.presets, top = this.presetTop(ui);
+      return { x: this.L.rail.x + P.tile.x + (i % 4) * P.colPitch, y: top + P.tile.y + Math.floor(i / 4) * P.rowPitch, w: P.tile.w, h: P.tile.h };
+    }
 
     // 道具欄などの部品の真ん中（カーソルを持っていく所）
     target(tg, T) {
@@ -409,6 +431,7 @@ TL.screen = (() => {
           return i >= 0 ? c(this.recentR(i)) : c(this.railR(g.rail.custom));
         }
         case 'preview': return c(this.railR(g.rail.preview));
+        case 'preset': return c(this.presetR(tg.i, tg.st || this.S.uiAt(tg.start)));
         case 'undo': case 'redo': return c(this.barR(g.bar[tg.ui], true));
         case 'layers-btn': return c(this.barR(g.bar.layers, true));
         case 'title': { const r = this.barR(g.bar.title); return [r.x + Math.min(r.w / 2, 60), r.y + r.h / 2]; }
@@ -584,9 +607,10 @@ TL.screen = (() => {
       for (const y of R.blocks) this.hline(ctx, L.rail.x + 8, L.rail.x + L.rail.w - 8, L.rail.y + y);
       // 線の見本
       const pv = this.railR(R.preview), f = L.f;
-      const styling = ui.tool === 'select' && !!ui.sel; // 選択中は、選んだ線に当てる質感・太さ・濃さを変えられる
-      const brush = ui.tool === 'pen' || styling ? ui.tex : ui.tool === 'eraser' ? 'eraser' : null;
-      const tool = { id: styling ? 'pen' : ui.tool, brush, color: ui.color, size: ui.size, opacity: ui.tool === 'eraser' ? 1 : ui.opacity, taper: [U.taperPx(ui.ti), U.taperPx(ui.to)] };
+      // 線を選んでいる間は、選んだ線の描き方が出る（sel: 1 手で引いた線、2 色と濃さだけ変えられるもの、3 混ざっていて変えられない）
+      const styling = ui.tool === 'select' && !!ui.sel, line = styling && ui.sel === 1;
+      const brush = ui.tool === 'pen' || line ? ui.tex : ui.tool === 'eraser' ? 'eraser' : null;
+      const tool = { id: line ? 'pen' : styling && ui.sel === 2 ? 'fill' : ui.tool, brush, color: ui.color, size: ui.size, opacity: ui.tool === 'eraser' ? 1 : ui.opacity, taper: [U.taperPx(ui.ti), U.taperPx(ui.to)] };
       const sw = Math.max(1, Math.round(pv.w * f)), sh = Math.max(1, Math.round(pv.h * f));
       const key = JSON.stringify([tool, L.v.s, sw, sh, this.e.bg]);
       if (key !== this.sampleKey) {
@@ -605,9 +629,9 @@ TL.screen = (() => {
       this.rrect(ctx, { x: pv.x + pv.w - 2 - hw, y: pv.y + 2, w: hw, h: 15 }, 3, 'rgba(255,255,255,0.85)');
       this.text(ctx, '試し書き', pv.x + pv.w - 2 - hw / 2, pv.y + 2 + 7.5, { size: 10, align: 'center', color: open ? '#1d5f80' : c.muted });
       // 質感
-      const texOff = ui.tool === 'eraser' || (!brush && ui.tool !== 'fill');
+      const texOff = styling ? !line : ui.tool === 'eraser' || (!brush && ui.tool !== 'fill');
       for (const t of R.textures) {
-        const r = this.railR(t), on = (ui.tool === 'pen' || styling) && ui.tex === t.id;
+        const r = this.railR(t), on = (ui.tool === 'pen' || line) && ui.tex === t.id;
         ctx.save(); if (texOff) ctx.globalAlpha = 0.45;
         this.rrect(ctx, { x: r.x + 0.5, y: r.y + 0.5, w: r.w - 1, h: r.h - 1 }, 4, on ? c.accentSoft : c.panel, on ? c.accent : c.line);
         this.text(ctx, t.label, r.x + r.w / 2, r.y + r.h / 2, { size: 12, align: 'center', weight: on ? 600 : 400, color: on ? '#1d5f80' : c.ink });
@@ -616,10 +640,10 @@ TL.screen = (() => {
       // スライダー
       const isBrush = !!brush, erase = ui.tool === 'eraser';
       const vals = {
-        size: [U.sizeLabel(ui.size), !isBrush],
-        opacity: [erase ? '—' : `${Math.round(ui.opacity * 100)}%`, (!isBrush || erase) && ui.tool !== 'fill'],
-        'taper-in': [erase ? '—' : U.taperLabel(U.taperPx(ui.ti)), !isBrush || erase || styling],
-        'taper-out': [erase ? '—' : U.taperLabel(U.taperPx(ui.to)), !isBrush || erase || styling],
+        size: [styling && ui.sel === 2 ? '—' : U.sizeLabel(ui.size), !isBrush],
+        opacity: [erase ? '—' : `${Math.round(ui.opacity * 100)}%`, styling ? ui.sel === 3 : (!isBrush || erase) && ui.tool !== 'fill'],
+        'taper-in': [erase || (styling && ui.sel === 2) ? '—' : U.taperLabel(U.taperPx(ui.ti)), !isBrush || erase],
+        'taper-out': [erase || (styling && ui.sel === 2) ? '—' : U.taperLabel(U.taperPx(ui.to)), !isBrush || erase],
         stabilizer: [U.stabLabel(ui.stab), !isBrush || styling],
       };
       for (const [id, s] of Object.entries(R.sliders)) {
@@ -645,7 +669,41 @@ TL.screen = (() => {
         bottom = last.y + last.h;
       }
       this.text(ctx, R.hint, L.rail.x + R.swatches[0].x, bottom + R.hintGap + R.hintH / 2, { size: 11, color: c.muted });
+      this._presets(ctx, ui);
       ctx.restore();
+    }
+
+    // よく使う線：見出し・登録ボタン・線の見本のタイル（「元」が先頭）
+    _presets(ctx, ui) {
+      const g = this.g, c = g.c, P = g.rail.presets, L = this.L, top = this.presetTop(ui), U = TL.ui;
+      this.hline(ctx, L.rail.x + 8, L.rail.x + L.rail.w - 8, top);
+      this.text(ctx, P.labelText, L.rail.x + P.label.x, top + P.label.y + P.label.h / 2, { size: 11, color: c.muted });
+      const a = { x: L.rail.x + P.add.x, y: top + P.add.y, w: P.add.w, h: P.add.h };
+      this.rrect(ctx, { x: a.x + 0.5, y: a.y + 0.5, w: a.w - 1, h: a.h - 1 }, 4, '#fff', c.line);
+      this.text(ctx, P.addText, a.x + a.w / 2, a.y + a.h / 2, { size: 11, align: 'center', color: c.ink });
+      const tiles = ui.pz ? ui.pz.split(';') : [], f = L.f;
+      this.pzCache ||= new Map();
+      tiles.forEach((t, i) => {
+        const [tex, color, size, opacity, ti, to] = t.split('|'), r = this.presetR(i, ui);
+        const sw = Math.max(1, Math.round(r.w * f)), sh = Math.max(1, Math.round(r.h * f)), key = `${t}|${sw}|${sh}`;
+        let cv = this.pzCache.get(key);
+        if (!cv) {
+          cv = TL.makeCanvas(sw, sh);
+          const n = parseInt(color.slice(1), 16), light = 0.299 * (n >> 16) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255) > 225;
+          paintSample(cv, { id: 'pen', brush: tex, color, size: +size, opacity: +opacity, taper: [U.taperPx(+ti), U.taperPx(+to)] }, Math.min(1, 10 / +size), light ? '#dfe3e7' : '#fff', f);
+          if (this.pzCache.size > 64) this.pzCache.clear();
+          this.pzCache.set(key, cv);
+        }
+        ctx.save(); ctx.beginPath(); ctx.roundRect(r.x, r.y, r.w, r.h, 5); ctx.clip(); ctx.drawImage(cv, r.x, r.y, r.w, r.h); ctx.restore();
+        const on = i === ui.pzOn;
+        if (on) this.rrect(ctx, { x: r.x - 1, y: r.y - 1, w: r.w + 2, h: r.h + 2 }, 6, null, c.accent, 3);
+        else this.rrect(ctx, { x: r.x + 0.5, y: r.y + 0.5, w: r.w - 1, h: r.h - 1 }, 5, null, c.line, 1);
+        if (i === 0) {
+          ctx.font = `9px ${g.font}`; const tw = ctx.measureText('元').width + 4;
+          this.rrect(ctx, { x: r.x + 3, y: r.y + r.h - 14, w: tw, h: 12 }, 2, 'rgba(255,255,255,0.85)');
+          this.text(ctx, '元', r.x + 3 + tw / 2, r.y + r.h - 8, { size: 9, align: 'center', color: c.muted });
+        }
+      });
     }
 
     // ---- レイヤー一覧 ----
