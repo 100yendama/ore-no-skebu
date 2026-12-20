@@ -58,11 +58,39 @@ TL.timelapse = (() => {
 
   // 時間軸の位置 T を、実際に描いていた時刻（ms）に直す。線を引いている間はその線の中の時刻、
   // 手が止まっていた間（詰めてある）は前後の操作の時刻の間を割合で埋める。範囲や内容を切り替えても同じ場面を見せるのに使う
+  // ---- 作業時間 ----
+  // 記録の時刻から、手を止めていた時間を除いて数える。操作と操作のあいだが 1 分未満なら作業していたとみなし、
+  // 1 分以上空いたところは休憩として数えない。拡大や表示の移動（画面の記録）も作業に入れる。
+  // 作品を開いた直後の記録（full）の前は、閉じていたあいだなので数えない
+  const IDLE = 60 * 1000;
+  // 記録ごとの、その記録の始まりまでの作業時間。workAt で好きな時刻の作業時間を引く
+  function workTimes(events) {
+    const t = [], w = [], d = [];
+    let sum = 0, prevEnd = null;
+    for (const ev of events) {
+      if (!(ev.t > 0)) continue;
+      const dur = TL.isMark(ev) || (ev.type === 'screen' && ev.pts) ? TL.brushes.duration(ev) : 0;
+      if (prevEnd != null && !ev.full) { const gap = ev.t - prevEnd; if (gap > 0 && gap < IDLE) sum += gap; }
+      t.push(ev.t); w.push(sum); d.push(dur);
+      sum += dur;
+      prevEnd = Math.max(prevEnd ?? 0, ev.t + dur);
+    }
+    return { t, w, d, total: sum };
+  }
+  // real（記録の時刻）までの作業時間
+  function workAt(wt, real) {
+    let lo = 0, hi = wt.t.length - 1, i = -1;
+    while (lo <= hi) { const m = (lo + hi) >> 1; if (wt.t[m] <= real) { i = m; lo = m + 1; } else hi = m - 1; }
+    if (i < 0) return 0;
+    return wt.w[i] + Math.max(0, Math.min(real - wt.t[i], wt.d[i]));
+  }
+  const workTime = (events) => workTimes(events).total;
+
   function realAt(tl, T) {
     const its = tl.items;
     if (!its.length) return 0;
-    let i = 0;
-    while (i + 1 < its.length && its[i + 1].start <= T) i++;
+    let lo = 0, hi = its.length - 1, i = 0; // start が T 以下の最後の項目（画面全体の書き出しでは毎コマ呼ぶので二分探索）
+    while (lo <= hi) { const m = (lo + hi) >> 1; if (its[m].start <= T) { i = m; lo = m + 1; } else hi = m - 1; }
     const a = its[i], at = a.ev.t || 0;
     if (T < a.start) return at;
     if (T <= a.start + a.dur) return at + (T - a.start);
@@ -421,5 +449,5 @@ TL.timelapse = (() => {
     return h ? `${h}:${String(m).padStart(2, '0')}:${String(sec).padStart(2, '0')}` : `${m}:${String(sec).padStart(2, '0')}`;
   }
 
-  return { build, contentRect, realAt, timeAt, Renderer, frameTimes, exportVideo, drawRibbon, formatMs, finalState };
+  return { build, contentRect, realAt, timeAt, workTimes, workAt, workTime, Renderer, frameTimes, exportVideo, drawRibbon, formatMs, finalState };
 })();

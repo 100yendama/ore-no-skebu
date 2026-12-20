@@ -90,9 +90,10 @@ TL.screen = (() => {
         barH: bar.height, railW: rail.width, panelW: panel.width || 248, procH: proc.height,
         bar: {
           back: rel(q('#btn-back'), bar), title: rel(q('#doc-title'), bar), name: rel(q('.topbar .app-name'), bar),
-          undo: fromRight(q('#btn-undo'), bar), redo: fromRight(q('#btn-redo'), bar), zoom: fromRight(q('#zoom-label'), bar),
-          layers: fromRight(q('#btn-layers'), bar), png: fromRight(q('#btn-export-png'), bar), tl: fromRight(q('#btn-timelapse'), bar), help: fromRight(q('#btn-help'), bar),
+          undo: rel(q('#btn-undo'), bar), redo: rel(q('#btn-redo'), bar), // 取り消し・やり直しは題名の右（左から）
+          png: fromRight(q('#btn-export-png'), bar), tl: fromRight(q('#btn-timelapse'), bar), help: fromRight(q('#btn-help'), bar),
           undoIcon: q('#btn-undo svg').innerHTML, redoIcon: q('#btn-redo svg').innerHTML,
+          pngIcon: q('#btn-export-png svg').innerHTML, tlIcon: q('#btn-timelapse svg').innerHTML,
         },
         rail: {
           tools: [...document.querySelectorAll('.tool')].map((b) => ({ id: b.dataset.tool, label: b.textContent.trim(), ...rel(b, rail) })),
@@ -126,6 +127,9 @@ TL.screen = (() => {
           lname: row ? rel(row.querySelector('.layer-name'), R(row)) : { x: 98, y: 10, w: 110, h: 20 },
           mark: row ? rel(row.querySelector('.layer-mark'), R(row)) : { x: 215, y: 12, w: 16, h: 16 },
           // 上：紙の色・レイヤーの濃さ・操作ボタン（上端から） / 中：一覧 / 下：縮小図（下端から。大きさは絵の縦横比で決まる）
+          head: { title: rel(q('#layers-title'), panel), close: rel(q('#layers-close'), panel), line: (() => { const r = rel(q('.layers-head'), panel); return r.y + r.h - 1; })(), closeText: q('#layers-close').textContent },
+          // 閉じたときに右端に残る帯（隠れているので CSS の幅から）
+          stripW: parseFloat(getComputedStyle(q('#layers-strip')).width) || 30, stripIcon: q('#layers-strip svg').innerHTML, stripText: q('.layers-strip-label').textContent,
           paperLabel: rel(q('#paper-label'), panel),
           papers: [...document.querySelectorAll('#paper-colors .paper-btn')].map((b) => ({ c: b.dataset.color, pen: !!b.dataset.pen, ...rel(b, panel) })),
           paperSep: q('#paper-colors .paper-sep') ? rel(q('#paper-colors .paper-sep'), panel) : null,
@@ -135,7 +139,13 @@ TL.screen = (() => {
           listTop: (() => { const r = rel(q('.layer-actions'), panel); return r.y + r.h - 1; })(),
           previewPad: 8, previewMaxH: 176,
         },
-        proc: { ribbon: rel(q('#ribbon-mini'), proc), meta: fromRight(q('#process-meta'), proc) },
+        // 下のバー：左に線の本数と作業時間、右に表示の大きさ（右から）
+        proc: {
+          meta: rel(q('#process-meta'), proc),
+          zout: fromRight(q('#zoom-out'), proc), zin: fromRight(q('#zoom-in'), proc), slider: fromRight(q('#zoom-slider'), proc),
+          zlabel: fromRight(q('#zoom-label'), proc), zfit: fromRight(q('#zoom-fit'), proc),
+          zoutIcon: q('#zoom-out svg').innerHTML, zinIcon: q('#zoom-in svg').innerHTML, zfitIcon: q('#zoom-fit svg').innerHTML,
+        },
         scratch: {
           title: rel(q('.scratch-title'), pop), note: rel(q('.scratch-note'), pop),
           clear: fromRight(q('#scratch-clear'), pop), close: fromRight(q('#scratch-close'), pop),
@@ -391,6 +401,7 @@ TL.screen = (() => {
       return this.railR({ x: s0.x + col * g.colPitch, y: base + g.recentTop + row * g.pitch, w: s0.w, h: s0.h });
     }
     layerRow(id) { const o = [...this.e.order].reverse(); return o.indexOf(id); }
+    stripCenter() { const L = this.L, w = this.g.panel.stripW; return [L.W - w / 2, L.stage.y + 60]; }
     // 色の案内の下端（最近使った色の行数で変わる）
     hintBottom(ui) {
       const R = this.g.rail, cc = this.railR(R.custom), cl = this.railR(R.customLabel), rec = this.recentList(ui);
@@ -432,15 +443,15 @@ TL.screen = (() => {
         }
         case 'preview': return c(this.railR(g.rail.preview));
         case 'preset': return c(this.presetR(tg.i, tg.st || this.S.uiAt(tg.start)));
-        case 'undo': case 'redo': return c(this.barR(g.bar[tg.ui], true));
-        case 'layers-btn': return c(this.barR(g.bar.layers, true));
+        case 'undo': case 'redo': return c(this.barR(g.bar[tg.ui]));
+        case 'layers-btn': return (tg.st || this.S.uiAt(tg.start)).layers ? this.stripCenter() : c(this.panelR(g.panel.head.close));
         case 'title': { const r = this.barR(g.bar.title); return [r.x + Math.min(r.w / 2, 60), r.y + r.h / 2]; }
         case 'scratch-close': case 'scratch-clear': {
           const s = tg.sc, b = g.scratch[tg.ui === 'scratch-close' ? 'close' : 'clear'];
           return [s.px + s.pw + b.x + b.w / 2, s.py + b.y + b.h / 2];
         }
       }
-      if (!panelOpen) return c(this.barR(g.bar.layers, true)); // レイヤー一覧を閉じていたときは、開くボタンのあたりに
+      if (!panelOpen || !this.ui.layers) return this.stripCenter(); // レイヤーの欄を閉じていたときは、開く帯のあたりに
       switch (tg.ui) {
         case 'row': case 'eye': {
           const i = Math.max(0, this.layerRow(tg.layer)), r = this.rowR(i);
@@ -538,6 +549,16 @@ TL.screen = (() => {
       this.text(ctx, label, r.x + r.w / 2, r.y + r.h / 2, { size, weight: primary ? 600 : 400, align: 'center', color: primary ? '#fff' : danger ? c.danger : pressed ? '#1d5f80' : c.ink });
       ctx.restore();
     }
+    // アイコン付きのボタン（アイコン 16px と文字を真ん中にそろえる）
+    iconButton(ctx, r, icon, label, { primary = false, size = 13 } = {}) {
+      if (!r.w) return;
+      const c = this.g.c, col = primary ? '#fff' : c.ink;
+      if (primary) this.rrect(ctx, r, 4, c.accent);
+      ctx.font = `${primary ? 600 : 400} ${size}px ${this.g.font}`;
+      const tw = ctx.measureText(label).width, x0 = r.x + (r.w - (16 + 5 + tw)) / 2, cy = r.y + r.h / 2;
+      drawIcon(ctx, icon, x0, cy - 8, 16, col);
+      this.text(ctx, label, x0 + 21, cy, { size, weight: primary ? 600 : 400, color: col });
+    }
     slider(ctx, inp, frac, disabled) {
       const c = this.g.c, y = inp.y + inp.h / 2, kx = this.knobX(inp, frac);
       ctx.save();
@@ -576,16 +597,13 @@ TL.screen = (() => {
         ctx.restore();
       }
       for (const [id, ok] of [['undo', e.canUndo()], ['redo', e.canRedo()]]) {
-        const r = this.barR(g.bar[id], true);
+        const r = this.barR(g.bar[id]);
         ctx.save(); if (!ok) ctx.globalAlpha = 0.35;
         drawIcon(ctx, g.bar[id + 'Icon'], r.x + r.w / 2 - 10, r.y + r.h / 2 - 10, 20, c.ink);
         ctx.restore();
       }
-      const z = this.barR(g.bar.zoom, true);
-      this.text(ctx, `${Math.round(v.s * 100)}%`, z.x + z.w / 2, z.y + z.h / 2, { color: c.muted, align: 'center' });
-      this.button(ctx, this.barR(g.bar.layers, true), 'レイヤー', { pressed: ui.layers });
-      this.button(ctx, this.barR(g.bar.png, true), 'PNGで保存');
-      this.button(ctx, this.barR(g.bar.tl, true), 'タイムラプス', { primary: true });
+      this.iconButton(ctx, this.barR(g.bar.png, true), g.bar.pngIcon, 'PNGで保存');
+      this.iconButton(ctx, this.barR(g.bar.tl, true), g.bar.tlIcon, 'タイムラプス', { primary: true });
       const h = this.barR(g.bar.help, true); // 右端の ? ボタン
       ctx.beginPath(); ctx.arc(h.x + h.w / 2, h.y + h.h / 2, h.w / 2 - 0.5, 0, Math.PI * 2);
       ctx.fillStyle = c.panel; ctx.fill(); ctx.lineWidth = 1; ctx.strokeStyle = c.line; ctx.stroke();
@@ -712,6 +730,25 @@ TL.screen = (() => {
       if (p.w <= 0) return;
       ctx.fillStyle = c.panel; ctx.fillRect(p.x, p.y, p.w, p.h);
       this.vline(ctx, p.x, p.y, p.y + p.h);
+      if (!ui.layers) { // 閉じているときは、右端の帯だけ
+        const cx = p.x + p.w / 2;
+        drawIcon(ctx, P.stripIcon, cx - 8, p.y + 10, 16, '#1d5f80');
+        // 縦書き：かなは立てたまま、記号と空白は横に倒して、1字ずつ下へ
+        let y = p.y + 10 + 16 + 6;
+        for (const ch of P.stripText) {
+          const side = /[\x00-\x7f‹›]/.test(ch), adv = ch === ' ' ? 6 : side ? 9 : 12 * 1.15;
+          ctx.save(); ctx.translate(cx, y + adv / 2); if (side) ctx.rotate(Math.PI / 2);
+          this.text(ctx, ch, 0, 0, { size: 12, color: '#1d5f80', align: 'center' });
+          ctx.restore();
+          y += adv;
+        }
+        return;
+      }
+      // 見出しと「閉じる」
+      this.text(ctx, 'レイヤー', p.x + P.head.title.x, p.y + P.head.title.y + P.head.title.h / 2, { size: 13, weight: 600 });
+      const cl = this.panelR(P.head.close);
+      this.text(ctx, P.head.closeText, cl.x + cl.w / 2, cl.y + cl.h / 2, { size: 12, color: c.muted, align: 'center' });
+      this.hline(ctx, p.x, p.x + p.w, p.y + P.head.line);
       const order = [...e.order].reverse(), active = order.includes(ui.active) ? ui.active : e.order.at(-1);
       // 下の縮小図の場所（main.js の _paintPreview と同じ決め方）
       const pad = P.previewPad, k = Math.min((p.w - pad * 2) / e.width, P.previewMaxH / e.height);
@@ -777,28 +814,26 @@ TL.screen = (() => {
       this.hline(ctx, p.x, p.x + p.w, listTop);
     }
 
-    // ---- 下のバー（制作過程のリボン） ----
+    // ---- 下のバー（左に線の本数と作業時間、右に表示の大きさ） ----
     _proc(ctx, r) {
-      const g = this.g, c = g.c, L = this.L, p = L.proc;
+      const g = this.g, c = g.c, L = this.L, p = L.proc, P = g.proc, e = r.engine;
       if (p.h <= 0) return;
       ctx.fillStyle = c.panel; ctx.fillRect(p.x, p.y, p.w, p.h);
       this.hline(ctx, p.x, p.x + p.w, p.y);
-      const meta = g.proc.meta, rb = g.proc.ribbon;
-      const n = r.engine.activeStrokeCount();
-      const text = `${n}本　作業時間 ${TL.timelapse.formatMs(this.T)}`;
-      ctx.font = `12px ${g.font}`;
-      const tw = ctx.measureText(text).width;
-      const right = p.x + p.w + meta.x + meta.w;
-      this.text(ctx, text, right, p.y + meta.y + meta.h / 2, { size: 12, color: c.muted, align: 'right' });
-      const rr = { x: p.x + rb.x, y: p.y + rb.y, w: Math.max(10, right - tw - 12 - (p.x + rb.x)), h: rb.h };
-      this.rrect(ctx, rr, 2, '#fff');
-      this.drawRibbonIn(ctx, rr);
-      this.rrect(ctx, { x: rr.x + 0.5, y: rr.y + 0.5, w: rr.w - 1, h: rr.h - 1 }, 2, null, c.line);
-    }
-    drawRibbonIn(ctx, rr) {
-      const L = this.L;
-      if (!this.ribbonTl) this.ribbonTl = { items: this.S.tl.items.filter((it) => it.ev.type !== 'screen'), sessions: [] };
-      TL.timelapse.drawRibbon(null, this.ribbonTl, { compact: true, upto: Math.max(1, this.T), into: { ctx, x: rr.x, y: rr.y, w: rr.w, h: rr.h, k: L.f, ox: L.ox, oy: L.oy } });
+      // 作業時間は、その場面の時刻までに数えた分（手を止めていた時間は数えない）
+      this.wt ||= TL.timelapse.workTimes(this.S.tl.events);
+      const work = TL.timelapse.workAt(this.wt, TL.timelapse.realAt(this.S.tl, this.T));
+      const text = `${e.activeStrokeCount()}本　作業時間 ${TL.timelapse.formatMs(work)}`;
+      this.text(ctx, text, p.x + P.meta.x, p.y + P.meta.y + P.meta.h / 2, { size: 12, color: c.muted });
+      const R = (b) => ({ x: p.x + p.w + b.x, y: p.y + b.y, w: b.w, h: b.h });
+      const zo = R(P.zout), zi = R(P.zin), sl = R(P.slider), zl = R(P.zlabel), zf = R(P.zfit);
+      drawIcon(ctx, P.zoutIcon, zo.x + zo.w / 2 - 8, zo.y + zo.h / 2 - 8, 16, c.ink);
+      drawIcon(ctx, P.zinIcon, zi.x + zi.w / 2 - 8, zi.y + zi.h / 2 - 8, 16, c.ink);
+      // 表示の大きさ：画面にちょうど収まる大きさを 100% として、スライダーは 1/4〜16 倍を倍率ごとに等間隔
+      const v = L.v, m = TL.CanvasView.MARGIN, fit = Math.min((v.w - m * 2) / e.width, (v.h - m * 2) / e.height), rel = v.s / fit;
+      this.slider(ctx, sl, Math.log(rel / 0.25) / Math.log(64));
+      this.text(ctx, `${Math.round(rel * 100)}%`, zl.x + zl.w / 2, zl.y + zl.h / 2, { size: 12, color: c.muted, align: 'center' });
+      this.iconButton(ctx, zf, P.zfitIcon, '全体', { size: 12 });
     }
 
     // ---- 試し書き ----

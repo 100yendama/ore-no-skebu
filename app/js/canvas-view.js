@@ -67,14 +67,20 @@ TL.CanvasView = class CanvasView {
     this.canvas.height = Math.round(r.height * this.dpr);
     if (!this.fitted && this.engine) this.fit();
     this.redraw();
+    this.host.onZoom?.(this.view.s); // 描くところの大きさが変わると、100%（ちょうど収まる大きさ）も変わる
   }
 
   static MARGIN = 10; // 全体を表示したときの、紙のまわりの余白（画面 px）。「画面にぴったり」の紙もこの余白で収まる大きさにする
 
+  // 紙が描くところにちょうど収まる表示倍率（表示の大きさの 100%）
+  fitScale() {
+    const m = TL.CanvasView.MARGIN;
+    return this.engine && this.cw ? Math.min((this.cw - m * 2) / this.engine.width, (this.ch - m * 2) / this.engine.height) : 1;
+  }
+
   fit() {
     if (!this.engine || !this.cw) return;
-    const m = TL.CanvasView.MARGIN;
-    const s = Math.min((this.cw - m * 2) / this.engine.width, (this.ch - m * 2) / this.engine.height);
+    const s = this.fitScale();
     this.view.s = s;
     this.view.x = (this.cw - this.engine.width * s) / 2;
     this.view.y = (this.ch - this.engine.height * s) / 2;

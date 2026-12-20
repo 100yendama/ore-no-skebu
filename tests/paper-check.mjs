@@ -25,7 +25,7 @@ const shown = () => page.evaluate(() => {
 });
 const frame = async () => { await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))); };
 
-if (await page.isHidden('#layer-list')) await page.click('#btn-layers');
+if (await page.isHidden('#layer-list')) await page.click('#layers-strip');
 check('紙の色が4つとペンの色が並び、白を押した状態', (await page.$$('#paper-colors .paper-btn')).length === 5 && (await page.$$('#paper-colors .paper-pen')).length === 1 && (await pressed())[0] === '#ffffff');
 // 線を1本描いてから紙の色を変える（タイムラプスで、変えた時点がわかるように）
 const st = await page.$eval('#stage', (n) => { const r = n.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; });

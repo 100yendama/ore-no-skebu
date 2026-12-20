@@ -20,7 +20,7 @@ const read = async (windows) => {
     hint: [...document.querySelectorAll('.rail .hint')].at(-1).textContent,
     hintTitle: [...document.querySelectorAll('.rail .hint')].at(-1).title,
     undo: document.querySelector('#btn-undo').title, redo: document.querySelector('#btn-redo').title,
-    zoom: document.querySelector('#zoom-label').title, screenHint: TL.screen.measure().rail.hint,
+    zoom: ['#zoom-label', '#zoom-slider', '#zoom-in', '#zoom-out', '#zoom-fit'].map((q) => document.querySelector(q).title).join('\n'), screenHint: TL.screen.measure().rail.hint,
   }));
   await ctx.close();
   return { ...r, errors };
@@ -30,7 +30,7 @@ check('Mac：道具欄は Option＋クリック', mac.hint === 'Option＋クリ�
 check('Mac：取り消しは ⌘Z・⇧⌘Z', mac.undo.includes('⌘Z') && mac.redo.includes('⇧⌘Z'));
 check('Windows：道具欄は Alt＋クリック', win.hint === 'Alt＋クリックで色を拾えます' && win.hintTitle.includes('Alt を押しながら'), win.hint);
 check('Windows：取り消しは Ctrl+Z・Ctrl+Shift+Z', win.undo === '取り消す（Ctrl+Z）' && win.redo === 'やり直す（Ctrl+Shift+Z）', `${win.undo} / ${win.redo}`);
-check('Windows：倍率の説明も Ctrl', !/⌘|Option/.test(win.zoom) && win.zoom.includes('Ctrl+0') && win.zoom.includes('Ctrl を押しながらホイール'), JSON.stringify(win.zoom));
+check('Windows：倍率の説明も Ctrl', !/⌘|Option/.test(win.zoom) && win.zoom.includes('Ctrl+0') && win.zoom.includes('拡大（Ctrl+プラス）') && win.zoom.includes('縮小（Ctrl+マイナス）') && win.zoom.includes('Ctrl を押しながらホイール'), JSON.stringify(win.zoom));
 check('Windows：画面全体のタイムラプスの道具欄も Alt', win.screenHint === 'Alt＋クリックで色を拾えます', win.screenHint);
 check('エラーなし', !mac.errors.length && !win.errors.length, [...mac.errors, ...win.errors].join(' | '));
 await b.close();

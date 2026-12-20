@@ -85,6 +85,7 @@
       this.urls.forEach(URL.revokeObjectURL); this.urls = [];
       const docs = await TL.storage.listDocs();
       grid.replaceChildren();
+      const missing = [];
       if (!docs.length) {
         grid.append(el('div', { class: 'empty' }, [
           el('p', { class: 'empty-lead', text: 'まだ絵がありません。' }),
@@ -103,7 +104,7 @@
           ]),
           el('div', { class: 'card-meta' }, [
             el('div', { class: 'card-name', text: d.name }),
-            el('div', { class: 'card-sub', text: `${fmtDate(d.updated)}　${d.strokes ?? 0}本` }),
+            el('div', { class: 'card-sub', text: cardSub(d) }),
           ]),
           el('div', { class: 'card-actions' }, [
             el('button', { class: 'quiet', text: 'ファイルに保存', onclick: () => exportProjectFile(d) }),
@@ -121,9 +122,22 @@
           ]),
         ]);
         grid.append(card);
+        if (d.work == null) missing.push([d, card.querySelector('.card-sub')]);
+      }
+      // 作業時間を覚えていない（前の版で描いた）作品は、記録から数えて覚えておく
+      const shown = this.shownAt = Date.now();
+      for (const [d, sub] of missing) {
+        if (this.shownAt !== shown || !$('#editor').hidden) return; // 一覧を出し直した・作品を開いたらやめる
+        const events = await TL.storage.loadEvents(d.id).catch(() => null);
+        if (!events) continue;
+        d.work = TL.timelapse.workTime(events);
+        const cur = await TL.storage.getDoc(d.id);
+        if (cur && cur.work == null) await TL.storage.putDoc({ ...cur, work: d.work });
+        sub.textContent = cardSub(d);
       }
     },
   };
+  const cardSub = (d) => `${fmtDate(d.updated)}　${d.strokes ?? 0}本${d.work != null ? `　作業時間 ${TL.timelapse.formatMs(d.work)}` : ''}`;
 
   async function exportProjectFile(d) {
     const events = await TL.storage.loadEvents(d.id);
@@ -252,7 +266,7 @@
         notify,
         placeSelectionBar: (sb) => this.placeSelectionBar(sb),
         onSelection: () => this.syncRail(),
-        onZoom: (s) => { $('#zoom-label').textContent = `${Math.round(s * 100)}%`; this.drawStrokePreview(); },
+        onZoom: () => { this.syncZoom(); this.drawStrokePreview(); },
         onView: () => this.noteView?.(),
       });
       this.noteUI = throttle(() => this._flushUI(), 120);
@@ -278,7 +292,15 @@
       $('#btn-undo').onclick = () => this.undo();
       $('#btn-redo').onclick = () => this.redo();
       $('#zoom-label').onclick = () => this.view.fit();
-      $('#btn-layers').onclick = () => this.toggleLayers();
+      $('#zoom-fit').onclick = () => this.view.fit();
+      $('#zoom-in').onclick = () => this.view.zoomAt(1.25);
+      $('#zoom-out').onclick = () => this.view.zoomAt(0.8);
+      $('#zoom-slider').addEventListener('input', (e) => {
+        const v = this.view, s = zoomFromSlider(+e.target.value) * v.fitScale();
+        v.zoomAt(s / v.view.s);
+      });
+      $('#layers-close').onclick = () => this.toggleLayers();
+      $('#layers-strip').onclick = () => this.toggleLayers();
       $('#btn-export-png').onclick = () => this.openPngDialog();
       document.querySelectorAll('.png-bg').forEach((b) => b.addEventListener('click', () => {
         $('#png-thumb-clear').dataset.bg = b.dataset.bg;
@@ -297,7 +319,6 @@
         if (v === 'bg' || v === 'clear') this.exportPng(v === 'clear');
       });
       $('#btn-timelapse').onclick = () => timelapse.open();
-      $('#ribbon-mini').onclick = () => timelapse.open();
       $('#doc-title').addEventListener('change', (e) => this.rename(e.target.value));
       $('#layer-add').onclick = () => this.addLayer();
       $('#layer-del').onclick = () => this.deleteLayer();
@@ -315,7 +336,7 @@
       list.addEventListener('pointerleave', () => this.peekLayer(null));
       op.addEventListener('change', () => this.layerProps(this.active, { opacity: op.value / 100 }));
       window.addEventListener('keydown', (e) => this.onKey(e));
-      window.addEventListener('resize', () => { this.drawRibbon(); this.drawStrokePreview(); });
+      window.addEventListener('resize', () => { this.syncZoom(); this.drawStrokePreview(); });
     },
 
     buildRail() {
@@ -883,8 +904,9 @@
       };
       const key = JSON.stringify(s);
       if (key === this._vw) return;
+      const first = this._vw == null; // 作品を開いて最初の記録（その前の時間は作業時間に数えない）
       this._vw = key;
-      this.record('view', s);
+      this.record('view', first ? { ...s, full: 1 } : s);
     },
 
     // すべての変更はここを通る：記録してから適用
@@ -922,24 +944,33 @@
       $('#btn-redo').disabled = !this.engine.canRedo();
       if (structure || !this._layerRows) this.renderLayers();
       else (layers || []).forEach((id) => this.updateLayerThumb(id));
-      this.drawRibbon();
+      this.drawMeta();
       this.drawPreview();
     },
 
-    drawRibbon() {
+    // 下のバーの左：線の本数と作業時間（手を止めていた時間は数えない）
+    drawMeta() {
       if (!this.engine || $('#editor').hidden) return;
-      const tl = TL.timelapse.build(this.engine.events);
-      TL.timelapse.drawRibbon($('#ribbon-mini'), tl, { compact: true });
       const n = this.engine.activeStrokeCount();
       const all = this.engine.events.filter(TL.isMark).length;
-      $('#process-meta').textContent = `${n}本${all > n ? `（消した線 ${all - n}本）` : ''}　作業時間 ${TL.timelapse.formatMs(tl.total)}`;
+      $('#process-meta').textContent = `${n}本${all > n ? `（消した線 ${all - n}本）` : ''}　作業時間 ${TL.timelapse.formatMs(TL.timelapse.workTime(this.engine.events))}`;
+    },
+
+    // 下のバーの右：表示の大きさ。画面にちょうど収まる大きさを 100% として出す
+    syncZoom() {
+      const v = this.view;
+      if (!v?.engine) return;
+      const rel = v.view.s / v.fitScale();
+      $('#zoom-label').textContent = `${Math.round(rel * 100)}%`;
+      const sl = $('#zoom-slider');
+      if (document.activeElement !== sl) sl.value = sliderFromZoom(rel);
     },
 
     // ---- レイヤー ----
     toggleLayers() {
       this.layersOpen = !this.layersOpen;
       $('#layers-panel').hidden = !this.layersOpen;
-      $('#btn-layers').setAttribute('aria-pressed', this.layersOpen);
+      $('#layers-strip').hidden = this.layersOpen;
       this.drawPreview();
       this.noteUI();
     },
@@ -1144,7 +1175,7 @@
       ctx.imageSmoothingQuality = 'high';
       e.composite(ctx);
       const thumb = await new Promise((res) => c.toBlob(res, 'image/png'));
-      Object.assign(this.doc, { updated: Date.now(), strokes: e.activeStrokeCount(), thumb, activeLayer: this.active, bg: e.bg });
+      Object.assign(this.doc, { updated: Date.now(), strokes: e.activeStrokeCount(), work: TL.timelapse.workTime(e.events), thumb, activeLayer: this.active, bg: e.bg });
       await TL.storage.putDoc({ ...this.doc });
       if (final) await this.writer.flush();
     },
@@ -1243,6 +1274,10 @@
   // 太さスライダーは対数目盛り（0..100 → 0.5..120px）
   // 入り・抜き：スライダー 0–100 → 絵の上の px（0–240、短い側を細かく調整できるよう2乗）
   const taperPx = (v) => Math.round(240 * (v / 100) ** 2 * 10) / 10;
+  // 表示の大きさのスライダー（0〜1000）：画面にちょうど収まる大きさの 1/4 倍〜16 倍。倍率ごとに等間隔
+  const ZOOM_MIN = 0.25, ZOOM_SPAN = 64;
+  const zoomFromSlider = (v) => ZOOM_MIN * ZOOM_SPAN ** (v / 1000);
+  const sliderFromZoom = (rel) => Math.max(0, Math.min(1000, Math.round((1000 * Math.log(rel / ZOOM_MIN)) / Math.log(ZOOM_SPAN))));
   const sliderFromTaper = (px) => Math.min(100, Math.max(0, 100 * Math.sqrt(px / 240)));
   // よく使う線の中身（質感・色・太さ・濃さ・入り抜きのスライダー値）
   const pickPreset = (s) => ({ tex: s.tex, color: s.color, size: s.size, opacity: s.opacity, ti: s.ti, to: s.to });
@@ -1369,7 +1404,7 @@
       const { w, h } = this.outputSize();
       const strokes = this.tl.items.filter((i) => TL.isMark(i.ev)).length;
       const undos = this.tl.items.filter((i) => i.ev.type === 'undo').length;
-      $('#tl-meta').textContent = `作業時間 ${TL.timelapse.formatMs(this.tl.total)}　${strokes}本の線${undos ? `・取り消し ${undos}回` : ''}　→　${$('#tl-seconds').value}秒の動画（${w}×${h}）`;
+      $('#tl-meta').textContent = `作業時間 ${TL.timelapse.formatMs(TL.timelapse.workTime(editor.engine.events))}　${strokes}本の線${undos ? `・取り消し ${undos}回` : ''}　→　${$('#tl-seconds').value}秒の動画（${w}×${h}）`;
     },
 
     render() {
@@ -1451,7 +1486,7 @@
   // ---------------------------------------------------------------- 起動
   // 画面のキーの書き方は Mac の表記で書いてある。Mac 以外（Windows など）では、そのキーボードにあるキーの名前に置き換える
   const IS_MAC = navigator.userAgentData?.platform === 'macOS' || /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
-  const KEY_NAMES = [['⇧⌘Z', 'Ctrl+Shift+Z'], ['⌘+ ⌘-', 'Ctrl+プラス / Ctrl+マイナス'], ['⌘を', 'Ctrl を'], ['⌘', 'Ctrl+'], ['Option', 'Alt']];
+  const KEY_NAMES = [['⇧⌘Z', 'Ctrl+Shift+Z'], ['⌘+ ⌘-', 'Ctrl+プラス / Ctrl+マイナス'], ['⌘+）', 'Ctrl+プラス）'], ['⌘-）', 'Ctrl+マイナス）'], ['⌘を', 'Ctrl を'], ['⌘', 'Ctrl+'], ['Option', 'Alt']];
   const keyNames = (s) => KEY_NAMES.reduce((t, [a, b]) => t.split(a).join(b), s);
   function localizeKeys(root = document.body) {
     if (IS_MAC) return;

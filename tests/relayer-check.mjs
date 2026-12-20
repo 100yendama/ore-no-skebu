@@ -34,7 +34,7 @@ const picture = () => page.evaluate(() => { const e = TL.app.editor.engine, c = 
 const diff = (a, b) => { let n = 0; for (let i = 0; i < a.length; i++) if (Math.abs(a[i] - b[i]) > 3) n++; return n; };
 
 await page.$eval('#opacity', (el) => { el.value = 100; el.dispatchEvent(new Event('input', { bubbles: true })); });
-if (await page.isHidden('#layer-list')) await page.click('#btn-layers');
+if (await page.isHidden('#layer-list')) await page.click('#layers-strip');
 const L1 = await page.evaluate(() => TL.app.editor.active);
 // 下のレイヤー：横線 A を描いて真ん中を消しゴムで消す。別の線 C も描く（移さない）
 await color('#1d1f22');

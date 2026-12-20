@@ -49,8 +49,6 @@
     <header class="topbar">
       <button id="btn-back" class="quiet back">作品一覧</button>
       <input id="doc-title" class="doc-title" aria-label="絵の名前" spellcheck="false">
-      <div class="app-name">俺のスケブ<svg viewBox="0 0 112 8" aria-hidden="true"><path d="M1 5.6C20 2.3 46 1.3 68 2.4c15 .8 29 .8 43-1.4C98 4.6 83 5.2 67 4.7 45 3.9 21 4.2 1 5.6z"/></svg></div>
-      <div class="spacer"></div>
       <div class="group" role="group" aria-label="取り消し">
         <button id="btn-undo" class="quiet icon-btn" title="取り消す（⌘Z）" aria-label="取り消す">
           <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14L4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg>
@@ -59,10 +57,10 @@
           <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 14l5-5-5-5"/><path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13"/></svg>
         </button>
       </div>
-      <button id="zoom-label" class="quiet zoom" title="押すと全体を表示（⌘0）&#10;拡大・縮小：⌘を押しながらホイール／トラックパッドで2本指を広げる・狭める／⌘+ ⌘-&#10;表示を動かす：ホイール／右ボタンかスペースを押しながらドラッグ">100%</button>
-      <button id="btn-layers" class="quiet" aria-pressed="true">レイヤー</button>
-      <button id="btn-export-png" class="quiet">PNGで保存</button>
-      <button id="btn-timelapse" class="primary">タイムラプス</button>
+      <div class="app-name">俺のスケブ<svg viewBox="0 0 112 8" aria-hidden="true"><path d="M1 5.6C20 2.3 46 1.3 68 2.4c15 .8 29 .8 43-1.4C98 4.6 83 5.2 67 4.7 45 3.9 21 4.2 1 5.6z"/></svg></div>
+      <div class="spacer"></div>
+      <button id="btn-export-png" class="quiet with-icon"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg>PNGで保存</button>
+      <button id="btn-timelapse" class="primary with-icon"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5l11 7-11 7z"/></svg>タイムラプス</button>
       <button id="btn-help" class="help-btn" type="button" title="このアプリについて・使い方" aria-label="このアプリについて・使い方" aria-haspopup="dialog">?</button>
     </header>
 
@@ -120,6 +118,10 @@
       <div id="stage" class="stage"></div>
 
       <aside id="layers-panel" class="layers" aria-label="レイヤー">
+        <div class="layers-head">
+          <span id="layers-title" class="layers-title">レイヤー</span>
+          <button id="layers-close" class="quiet layers-close" title="レイヤーの欄を閉じて、絵を広く表示します">閉じる ›</button>
+        </div>
         <div class="paper-row" role="group" aria-labelledby="paper-label">
           <span id="paper-label" class="paper-label">紙の色</span>
           <span id="paper-colors" class="paper-colors"></span>
@@ -141,11 +143,21 @@
           <span id="layer-preview-label" class="layer-preview-label" hidden></span>
         </div>
       </aside>
+      <button id="layers-strip" class="layers-strip" hidden title="レイヤーの欄を開きます" aria-label="レイヤーの欄を開く">
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l9 5-9 5-9-5z"/><path d="M3 13l9 5 9-5"/></svg>
+        <span class="layers-strip-label">‹ レイヤー</span>
+      </button>
     </div>
 
-    <footer class="process" title="制作過程。クリックでタイムラプスを開きます">
-      <canvas id="ribbon-mini" class="ribbon-mini"></canvas>
-      <span id="process-meta" class="process-meta num"></span>
+    <footer class="process">
+      <span id="process-meta" class="process-meta num" title="作業時間：操作と操作のあいだが1分以上空いたところは、休憩として数えません"></span>
+      <div class="zoom-ctl" role="group" aria-label="表示の大きさ">
+        <button id="zoom-out" class="quiet icon-btn" title="縮小（⌘-）" aria-label="縮小"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 12h12"/></svg></button>
+        <input id="zoom-slider" type="range" min="0" max="1000" step="1" value="333" aria-label="表示の大きさ" title="拡大・縮小：⌘を押しながらホイール／トラックパッドで2本指を広げる・狭める／⌘+ ⌘-&#10;表示を動かす：ホイール／右ボタンかスペースを押しながらドラッグ">
+        <button id="zoom-in" class="quiet icon-btn" title="拡大（⌘+）" aria-label="拡大"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 12h12M12 6v12"/></svg></button>
+        <span id="zoom-label" class="zoom-value num" title="画面にちょうど収まる大きさを 100% とした表示の大きさ&#10;拡大・縮小：⌘を押しながらホイール／トラックパッドで2本指を広げる・狭める／⌘+ ⌘-&#10;表示を動かす：ホイール／右ボタンかスペースを押しながらドラッグ">100%</span>
+        <button id="zoom-fit" class="quiet with-icon zoom-fit" title="全体を表示（⌘0）"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>全体</button>
+      </div>
     </footer>
 
     <!-- タイムラプス -->
@@ -227,7 +239,8 @@
       <h3>知っておくと便利な操作</h3>
       <ul>
         <li>Shift を押している間は、クリックしなくても、カーソルを動かすだけで描けます。選択の道具では、線を囲んだり、選んだ線を動かしたり大きさを変えたりできます。タッチパッドで押しながら動かすのがつらいときに使ってください。</li>
-        <li>拡大・縮小は、⌘を押しながらホイールを回すか、トラックパッドで2本の指を広げる・狭める。</li>
+        <li>拡大・縮小は、下のバーの右のスライダーや「−」「＋」のほか、⌘を押しながらホイールを回すか、トラックパッドで2本の指を広げる・狭めてもできます。表示の大きさは、画面にちょうど収まる大きさを 100% として出します。</li>
+        <li>下のバーの作業時間は、操作と操作のあいだが1分以上空いたところを休憩として除いた時間です。</li>
         <li>表示を動かすには、ホイールを回すか、スペースか右ボタンを押しながらドラッグ。</li>
         <li>取り消しは ⌘Z、やり直しは ⇧⌘Z。</li>
         <li>「選択」で線をクリックすると、1本だけ選べます。同じ場所をもう一度クリックすると、下に重なった線に替わります。</li>

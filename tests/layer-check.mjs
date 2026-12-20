@@ -16,7 +16,7 @@ let fail = 0;
 const check = (name, ok, info = '') => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${name} ${info}`); if (!ok) fail++; };
 const names = () => page.$$eval('.layer-row .layer-name, .layer-row .layer-rename', (els) => els.map((e) => e.textContent || e.value));
 const activeName = () => page.evaluate(() => { const ed = TL.app.editor; return ed.engine.layers.get(ed.active).name; });
-if (await page.isHidden('#layer-list')) await page.click('#btn-layers');
+if (await page.isHidden('#layer-list')) await page.click('#layers-strip');
 
 // 3枚にする：上から レイヤー 3 / レイヤー 2 / レイヤー 1
 await page.click('#layer-add'); await page.click('#layer-add');
@@ -99,7 +99,7 @@ check('同じ位置に落としたら記録しない', (await page.evaluate(() =
 await page.waitForTimeout(1800);
 await page.reload();
 await page.waitForSelector('#editor:not([hidden])'); await page.waitForTimeout(400);
-if (await page.isHidden('#layer-list')) await page.click('#btn-layers');
+if (await page.isHidden('#layer-list')) await page.click('#layers-strip');
 check('再読み込みしても名前と順番が残る', (await names()).join() === 'e1s線画,色塗り,レイヤー 2', (await names()).join());
 
 await page.screenshot({ path: 'out/e2e/layers.png', clip: { x: 1100, y: 40, width: 300, height: 400 } });
