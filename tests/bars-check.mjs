@@ -89,6 +89,27 @@ await page.reload(); await page.waitForSelector('#gallery:not([hidden])'); await
 const back = await page.evaluate(async () => ({ sub: document.querySelector('.card-sub').textContent, work: (await TL.storage.listDocs())[0].work }));
 check('前の版の作品も、一覧を開くと作業時間を数えて覚える', back.sub.includes('作業時間 ') && back.work > 0, JSON.stringify(back));
 
+// 作品一覧の日時は、最後に絵を変えた日時（開いただけ・題名を変えただけでは変わらない）
+const upd = () => page.evaluate(async () => (await TL.storage.listDocs())[0].updated);
+const u0 = await upd();
+await page.waitForTimeout(1100);
+await page.click('.card-thumb'); await page.waitForSelector('#editor:not([hidden])'); await page.waitForTimeout(400);
+await page.mouse.wheel(0, 120); await page.waitForTimeout(200); // 表示を動かすだけ
+await page.fill('#doc-title', '題名を変えた'); await page.press('#doc-title', 'Enter'); await page.waitForTimeout(200);
+await page.click('#btn-back'); await page.waitForSelector('#gallery:not([hidden])'); await page.waitForTimeout(300);
+const u1 = await upd();
+check('開いて表示を動かし、題名を変えただけでは、一覧の日時は変わらない', u1 === u0, `${u0} / ${u1}`);
+await page.click('.card-thumb'); await page.waitForSelector('#editor:not([hidden])'); await page.waitForTimeout(400);
+await page.mouse.move(700, 300); await page.mouse.down(); await page.mouse.move(800, 340, { steps: 6 }); await page.mouse.up(); await page.waitForTimeout(200);
+await page.click('#btn-back'); await page.waitForSelector('#gallery:not([hidden])'); await page.waitForTimeout(300);
+const u2 = await upd();
+check('描くと、一覧の日時はその時刻になる', u2 > u0 + 1000, `${u0} → ${u2}`);
+// 前の版で開いただけで日時が進んでしまった作品は、一覧を開いたときに直す
+await page.evaluate(async () => { const [d] = await TL.storage.listDocs(); d.updated = Date.now() + 86400000; delete d.edited; await TL.storage.putDoc(d); });
+await page.reload(); await page.waitForSelector('#gallery:not([hidden])'); await page.waitForTimeout(800);
+const fixed = await page.evaluate(async () => { const [d] = await TL.storage.listDocs(); return { updated: d.updated, edited: d.edited }; });
+check('前の版で進んでしまった日時は、記録から直す', fixed.updated === u2 && fixed.edited === 1, JSON.stringify(fixed));
+
 // 画面全体のタイムラプス：右の欄を閉じた様子も描ける
 await page.click('.card-thumb'); await page.waitForSelector('#editor:not([hidden])'); await page.waitForTimeout(400);
 await page.click('#layers-close'); await page.waitForTimeout(300);

@@ -1,6 +1,6 @@
 // よく使う線（プリセット）の確認：
 //   登録・新しい順に並ぶ・押すとその設定になる・「元」の残り方（プリセット同士で替えても元はそのまま、変えてから替えると元が変わる）・
-//   選んだものが先頭に来る・7つを超えたら古いものが消える・同じ設定は増やさない・消す・開き直しても残る・
+//   選んだものが先頭に来る・7つを超えたら古いものが消える・同じ設定は増やさない・消す・開き直しても残り見本も描かれる・
 //   線を選んでいる間は選んだ線をその描き方にする（ペンの設定は変えない、⌘Z 1回で戻る）・選んだ線の描き方を登録できる・
 //   高さ 800px で左の欄が全部見える・画面全体のタイムラプスに映る
 import { chromium } from 'playwright-core';
@@ -111,6 +111,12 @@ await page.screenshot({ path: 'out/e2e/presets.png', clip: { x: 0, y: 0, width: 
 const before = await state();
 await page.reload(); await page.waitForSelector('#editor:not([hidden])'); await page.waitForTimeout(300);
 check('再読み込みしても残る', JSON.stringify((await state()).ids) === JSON.stringify(before.ids));
+const inked = await page.evaluate(() => [...document.querySelectorAll('#preset-list canvas')].map((c) => {
+  if (!c.width || c.width === 300) return 0; // 300×150 は一度も描いていない既定の大きさ
+  const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let n = 0;
+  for (let i = 0; i < d.length; i += 4) if (d[i + 3] > 0 && Math.abs(d[i] - d[0]) + Math.abs(d[i + 1] - d[1]) + Math.abs(d[i + 2] - d[2]) > 24) n++; return n; // 隅（背景）と違う点
+}));
+check('再読み込みしても見本が描かれている（白くならない）', inked.length > 1 && inked.every((n) => n > 20), JSON.stringify(inked));
 
 // 線を選んでいる間：押すと選んだ線がその描き方になる。ペンの設定は変わらない
 await page.evaluate(() => { const ed = TL.app.editor; ed.presets.list.length = 0; ed.presets.on = null; ed.presets.orig = null; ed.savePresets(); ed.syncRail(); });

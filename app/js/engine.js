@@ -19,6 +19,9 @@
 //                 transform と同じく元の記録は書き換えず、見た目に掛ける。塗りつぶし・取り込んだ線は色と濃さだけを変える。
 //                 太さと入り抜き（[入り, 抜き] の長さ）は、それより前の拡大縮小に関係なくこの値にする
 //   delete       { id, targets: [stroke/mesh/fill id] }   選んだ線を消す。元の線の記録は残る
+//   paste        { id, layer, items: [stroke/mesh/fill] }   コピーした線（またはその場の複製）を、レイヤーのいちばん上に貼る。
+//                 items はそれぞれが線の記録そのもの（新しい id と layer を持つ）で、貼ったあとはふつうの線と同じに選んだり
+//                 動かしたり消したりできる。1回の取り消しでまとめて消える
 //   relayer      { id, to, moves: [[元の id, 新しい id], ...], views? }   選んだ線を別のレイヤーへ移す。
 //                 元の線は消し、いまの見た目の写しを新しい id で移す先のいちばん下（レイヤーの消去より後）に入れる。
 //                 元のレイヤーでその線に掛かっていた消しゴムも、写しを一緒に入れる（元の消しゴムは残す）。
@@ -36,6 +39,10 @@ TL.uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 
 // 絵に跡を残す操作（線・取り込んだ線・塗りつぶし）か
 TL.isMark = (ev) => ev.type === 'stroke' || ev.type === 'mesh' || ev.type === 'fill';
+// 記録1つが残した跡の数（貼り付けは貼った線の数）
+// 絵を最後に変えた時刻（画面の様子の記録は除く。開いただけ・表示を動かしただけ・題名を変えただけでは変わらない）
+TL.lastEdit = (events) => { for (let i = events.length - 1; i >= 0; i--) if (events[i].type !== 'screen' && events[i].t > 0) return events[i].t; return 0; };
+TL.marksIn = (ev) => (ev.type === 'paste' ? ev.items.length : TL.isMark(ev) ? 1 : 0);
 
 TL.Engine = class Engine {
   static KEEP = 4;
@@ -106,6 +113,7 @@ TL.Engine = class Engine {
         if (ev.type === 'layer-add') this._newLayer(ev.layer, ev.name);
         const L = this.layers.get(ev.layer);
         if (L && (TL.isMark(ev) || ev.type === 'layer-clear')) L.items.push(op);
+        if (ev.type === 'paste') op.kids = (L ? ev.items : []).map((it) => { const k = { ev: it, active: false }; this.ops.set(it.id, k); L.items.push(k); return k; });
         if (ev.type === 'layer-delete' || ev.type === 'layer-move') op.from = this.order.indexOf(ev.layer);
         if (ev.type === 'transform' || ev.type === 'restyle') for (const tid of ev.targets) { const t = this.ops.get(tid); if (t) (t.xforms ||= []).push(op); }
         this.undoStack.push(ev.id);
@@ -144,6 +152,7 @@ TL.Engine = class Engine {
       case 'transform':
       case 'restyle': return this._retransform(ev);
       case 'delete': return this._setTargets(ev, false);
+      case 'paste': return this._paste(op, true);
       case 'relayer': return this._relayer(op, true);
       case 'paper': op.prev = this.bg; this.bg = ev.color; return { paper: true };
       case 'layer-add': {
@@ -193,6 +202,7 @@ TL.Engine = class Engine {
       case 'transform':
       case 'restyle': return this._retransform(ev);
       case 'delete': return this._setTargets(ev, true);
+      case 'paste': return this._paste(op, false);
       case 'relayer': return this._relayer(op, false);
       case 'paper': this.bg = op.prev; return { paper: true }; // 取り消しは新しいほうから順なので、前の色に戻せばよい
       case 'layer-add': {
@@ -241,6 +251,19 @@ TL.Engine = class Engine {
     }
     if (this.render) for (const id of layers) { const L = this.layers.get(id); if (L) this.rerender(L); }
     return { layers: [...layers] };
+  }
+
+  // 貼った線を出す・消す（on = false で消す）。上に有効な線がなければ描き足すだけで済む
+  _paste(op, on) {
+    const L = this.layers.get(op.ev.layer);
+    if (!L || !op.kids.length) return {};
+    for (const k of op.kids) k.active = on;
+    if (this.render) {
+      const last = L.items.indexOf(op.kids.at(-1));
+      if (!on || L.items.slice(last + 1).some((o) => o.active)) this.rerender(L);
+      else { this._dropSnaps(L); for (const k of op.kids) TL.brushes.drawStroke(L.canvas, this.scratch, Engine.shown(k)); }
+    }
+    return { layers: [L.id] };
   }
 
   // 線を別のレイヤーへ移す（on = false で元に戻す）。写しは最初に1回だけ作り、取り消し・やり直しでは有効・無効を切り替える

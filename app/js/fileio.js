@@ -15,11 +15,13 @@ TL.fileio = (() => {
     return out;
   }
 
+  // 貼り付け（paste）は、貼った線を items に入れて持つので、その中も同じように直す
   function encodeEvent(ev) {
     const o = { ...ev };
     for (const k of ['pts', 'tris', 'poly']) {
       if (o[k] instanceof Float32Array) o[k] = { f32: b64FromBytes(new Uint8Array(o[k].buffer, o[k].byteOffset, o[k].byteLength)) };
     }
+    if (Array.isArray(o.items)) o.items = o.items.map(encodeEvent);
     return o;
   }
   function decodeEvent(o) {
@@ -30,6 +32,7 @@ TL.fileio = (() => {
         ev[k] = new Float32Array(b.buffer, b.byteOffset, b.byteLength / 4);
       }
     }
+    if (Array.isArray(ev.items)) ev.items = ev.items.map(decodeEvent);
     return ev;
   }
 

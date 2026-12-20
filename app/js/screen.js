@@ -8,7 +8,8 @@
 //        道具欄・レイヤー・題名のうち変わった項目だけ。full は作品を開いたときの全部入り（カーソルは動かさない）
 //   { k: 'scratch', op: 'open', x, y, w, h, px, py, pw, ph }  試し書きを開いた（紙の位置と大きさ、枠の位置と大きさ）
 //   { k: 'scratch', op: 'close' | 'clear' | 'undo' | 'redo' }
-//   { k: 'scratch', op: 'stroke', brush, color, size, opacity, taper?, pts }  試し書きの線（紙の左上からの画面 px）
+//   { k: 'scratch', op: 'stroke', brush, color, size, opacity, taper?, pts }  試し書きの線（紙の左上からの画面 px。直線・円もこの形）
+//   { k: 'scratch', op: 'fill', color, opacity, poly, rings, front, dur }  試し書きの塗りつぶし（形は fill.js、紙の左上からの画面 px）
 //
 // 記録より前に描いた作品でも、線の記録から道具・色・太さを読み取って道具欄に反映する（ズームと試し書きは出せない）。
 'use strict';
@@ -204,8 +205,9 @@ TL.screen = (() => {
               setSC(start, { redo: [...sc.redo, sc.strokes], strokes: sc.undo.at(-1), undo: sc.undo.slice(0, -1), cur: null });
             } else if (op === 'redo' && sc.redo.length) {
               setSC(start, { undo: [...sc.undo, sc.strokes], strokes: sc.redo.at(-1), redo: sc.redo.slice(0, -1), cur: null });
-            } else if (op === 'stroke') {
-              const s = { brush: ev.brush, color: ev.color, size: ev.size, opacity: ev.opacity, pts: ev.pts };
+            } else if (op === 'stroke' || op === 'fill') {
+              const s = op === 'fill' ? { color: ev.color, opacity: ev.opacity, poly: ev.poly, rings: ev.rings, front: ev.front, dur: ev.dur }
+                : { brush: ev.brush, color: ev.color, size: ev.size, opacity: ev.opacity, pts: ev.pts };
               if (ev.taper) s.taper = ev.taper;
               setSC(start, { cur: s, curStart: start, curDur: it.dur, after: [...sc.strokes, s] });
               this.targets.push({ start, end: start + it.dur, kind: 'sdraw', s, sc });
@@ -221,7 +223,7 @@ TL.screen = (() => {
           let d = null;
           if (ev.type === 'stroke') {
             d = TL.brushes.BRUSHES[ev.brush]?.erase ? { tool: 'eraser', size: ev.size }
-              : { tool: 'pen', tex: TEX_OF[ev.brush] || 'pen', color: ev.color, size: ev.size, opacity: ev.opacity };
+              : { tool: ev.shape || 'pen', tex: TEX_OF[ev.brush] || 'pen', color: ev.color, size: ev.size, opacity: ev.opacity };
           } else if (ev.type === 'fill') d = { tool: 'fill', color: ev.color, opacity: ev.opacity };
           if (d) {
             d.active = ev.layer;
@@ -229,6 +231,14 @@ TL.screen = (() => {
           }
           if (ev.type === 'stroke') this.targets.push({ start, end: start + it.dur, kind: 'draw', ev });
           else if (ev.type === 'fill') this.targets.push({ start, kind: 'stage', p: [ev.poly[0], ev.poly[1]] });
+        } else if (ev.type === 'paste') { // 貼った線のまん中へ
+          let b = [Infinity, Infinity, -Infinity, -Infinity];
+          for (const it of ev.items) {
+            marks.set(it.id, it);
+            const s = TL.brushes.strokeBounds(it);
+            if (s) b = [Math.min(b[0], s[0]), Math.min(b[1], s[1]), Math.max(b[2], s[2]), Math.max(b[3], s[3])];
+          }
+          if (isFinite(b[0])) this.targets.push({ start, kind: 'stage', p: [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2] });
         } else if (ev.type === 'undo' || ev.type === 'redo') {
           this.targets.push({ start, kind: 'ui', ui: ev.type });
         } else if (ev.type === 'transform' || ev.type === 'restyle' || ev.type === 'delete') {
@@ -293,7 +303,7 @@ TL.screen = (() => {
   function uiTarget(ch, ui) {
     const has = (k) => ch.includes(k);
     if (has('pzOn') && ui.pzOn >= 0) return { ui: 'preset', i: ui.pzOn };
-    if (has('tex') && ui.tool === 'pen') return { ui: 'texture', id: ui.tex };
+    if (has('tex') && TL.ui.drawsLine(ui.tool)) return { ui: 'texture', id: ui.tex };
     if (has('tool')) return { ui: 'tool', id: ui.tool };
     if (has('color')) return { ui: 'color', c: ui.color };
     const sl = { size: 'size', opacity: 'opacity', ti: 'taper-in', to: 'taper-out', stab: 'stabilizer' };
@@ -423,6 +433,7 @@ TL.screen = (() => {
         return this.toScreen(p[n * 4], p[n * 4 + 1], this.S.viewAt(T));
       }
       if (tg.kind === 'sdraw') {
+        if (tg.s.poly) return [tg.sc.x + tg.s.poly[0], tg.sc.y + tg.s.poly[1]]; // 塗りは押したところ
         const n = TL.brushes.progress(tg.s, Math.max(0, T - tg.start)) - 1, p = tg.s.pts;
         return [tg.sc.x + p[n * 4], tg.sc.y + p[n * 4 + 1]];
       }
@@ -512,7 +523,7 @@ TL.screen = (() => {
       ctx.restore();
       // ペンの大きさの輪郭（本物と同じく、描くところの上にカーソルがあるときだけ）
       const [cx, cy] = cur.p, ui = this.ui;
-      if (cx >= stage.x && cx <= stage.x + stage.w && cy >= stage.y && cy <= stage.y + stage.h && (ui.tool === 'pen' || ui.tool === 'eraser') && !this.sc.open) {
+      if (cx >= stage.x && cx <= stage.x + stage.w && cy >= stage.y && cy <= stage.y + stage.h && (TL.ui.drawsLine(ui.tool) || ui.tool === 'eraser') && !this.sc.open) {
         const rr = Math.max(1.5, (ui.size / 2) * v.s) * f;
         ctx.save();
         ctx.beginPath(); ctx.arc(X(cx), Y(cy), rr, 0, Math.PI * 2);
@@ -619,7 +630,7 @@ TL.screen = (() => {
       for (const t of R.tools) {
         const r = this.railR(t), on = ui.tool === t.id, col = on ? '#1d5f80' : c.ink;
         if (on) this.rrect(ctx, r, 4, c.accentSoft);
-        drawIcon(ctx, U.ICONS[{ pen: 'pen', eraser: 'eraser', fill: 'fill', select: 'lasso', hand: 'hand' }[t.id]], r.x + r.w / 2 - 10, r.y + 5, 20, col);
+        drawIcon(ctx, U.ICONS[{ pen: 'pen', eraser: 'eraser', fill: 'fill', line: 'line', ellipse: 'ellipse', select: 'lasso', hand: 'hand' }[t.id]], r.x + r.w / 2 - 10, r.y + 5, 20, col);
         this.text(ctx, t.label, r.x + r.w / 2, r.y + 5 + 20 + 2 + 6.5, { size: 10, align: 'center', color: col });
       }
       for (const y of R.blocks) this.hline(ctx, L.rail.x + 8, L.rail.x + L.rail.w - 8, L.rail.y + y);
@@ -627,8 +638,9 @@ TL.screen = (() => {
       const pv = this.railR(R.preview), f = L.f;
       // 線を選んでいる間は、選んだ線の描き方が出る（sel: 1 手で引いた線、2 色と濃さだけ変えられるもの、3 混ざっていて変えられない）
       const styling = ui.tool === 'select' && !!ui.sel, line = styling && ui.sel === 1;
-      const brush = ui.tool === 'pen' || line ? ui.tex : ui.tool === 'eraser' ? 'eraser' : null;
-      const tool = { id: line ? 'pen' : styling && ui.sel === 2 ? 'fill' : ui.tool, brush, color: ui.color, size: ui.size, opacity: ui.tool === 'eraser' ? 1 : ui.opacity, taper: [U.taperPx(ui.ti), U.taperPx(ui.to)] };
+      const brush = U.drawsLine(ui.tool) || line ? ui.tex : ui.tool === 'eraser' ? 'eraser' : null;
+      const round = !styling && ui.tool === 'ellipse'; // 円には入り・抜きを付けない
+      const tool = { id: line ? 'pen' : styling && ui.sel === 2 ? 'fill' : ui.tool, brush, color: ui.color, size: ui.size, opacity: ui.tool === 'eraser' ? 1 : ui.opacity, taper: round ? [0, 0] : [U.taperPx(ui.ti), U.taperPx(ui.to)] };
       const sw = Math.max(1, Math.round(pv.w * f)), sh = Math.max(1, Math.round(pv.h * f));
       const key = JSON.stringify([tool, L.v.s, sw, sh, this.e.bg]);
       if (key !== this.sampleKey) {
@@ -649,7 +661,7 @@ TL.screen = (() => {
       // 質感
       const texOff = styling ? !line : ui.tool === 'eraser' || (!brush && ui.tool !== 'fill');
       for (const t of R.textures) {
-        const r = this.railR(t), on = (ui.tool === 'pen' || line) && ui.tex === t.id;
+        const r = this.railR(t), on = (U.drawsLine(ui.tool) || line) && ui.tex === t.id;
         ctx.save(); if (texOff) ctx.globalAlpha = 0.45;
         this.rrect(ctx, { x: r.x + 0.5, y: r.y + 0.5, w: r.w - 1, h: r.h - 1 }, 4, on ? c.accentSoft : c.panel, on ? c.accent : c.line);
         this.text(ctx, t.label, r.x + r.w / 2, r.y + r.h / 2, { size: 12, align: 'center', weight: on ? 600 : 400, color: on ? '#1d5f80' : c.ink });
@@ -660,9 +672,9 @@ TL.screen = (() => {
       const vals = {
         size: [styling && ui.sel === 2 ? '—' : U.sizeLabel(ui.size), !isBrush],
         opacity: [erase ? '—' : `${Math.round(ui.opacity * 100)}%`, styling ? ui.sel === 3 : (!isBrush || erase) && ui.tool !== 'fill'],
-        'taper-in': [erase || (styling && ui.sel === 2) ? '—' : U.taperLabel(U.taperPx(ui.ti)), !isBrush || erase],
-        'taper-out': [erase || (styling && ui.sel === 2) ? '—' : U.taperLabel(U.taperPx(ui.to)), !isBrush || erase],
-        stabilizer: [U.stabLabel(ui.stab), !isBrush || styling],
+        'taper-in': [erase || round || (styling && ui.sel === 2) ? '—' : U.taperLabel(U.taperPx(ui.ti)), !isBrush || erase || round],
+        'taper-out': [erase || round || (styling && ui.sel === 2) ? '—' : U.taperLabel(U.taperPx(ui.to)), !isBrush || erase || round],
+        stabilizer: [U.stabLabel(ui.stab), !isBrush || styling || ui.tool === 'line' || ui.tool === 'ellipse'],
       };
       for (const [id, s] of Object.entries(R.sliders)) {
         const [label, off] = vals[id], nm = this.railR(s.name), vl = this.railR(s.value);
@@ -864,10 +876,11 @@ TL.screen = (() => {
       }
       let img = this.sInk;
       if (s.cur && T < s.curStart + s.curDur) {
-        const n = TL.brushes.progress(s.cur, T - s.curStart), part = { ...s.cur, pts: s.cur.pts.subarray(0, n * 4) };
+        const n = TL.brushes.progress(s.cur, T - s.curStart);
         const t = this.sTmp.getContext('2d');
         t.globalCompositeOperation = 'copy'; t.drawImage(this.sInk, 0, 0); t.globalCompositeOperation = 'source-over';
-        TL.brushes.drawStroke(this.sTmp, this.sBuf, part, undefined, v);
+        if (s.cur.poly) TL.brushes.drawStroke(this.sTmp, this.sBuf, s.cur, n, v); // 塗りは押したところから広がる
+        else TL.brushes.drawStroke(this.sTmp, this.sBuf, { ...s.cur, pts: s.cur.pts.subarray(0, n * 4) }, undefined, v);
         img = this.sTmp;
       }
       ctx.save();
@@ -895,7 +908,7 @@ TL.screen = (() => {
       }
       const inScratch = sc.open && x >= sc.x && x <= sc.x + sc.w && y >= sc.y && y <= sc.y + sc.h;
       const onStage = !sc.open && x >= st.x && x <= st.x + st.w && y >= st.y && y <= st.y + st.h;
-      if ((onStage && (this.ui.tool === 'pen' || this.ui.tool === 'eraser' || this.ui.tool === 'fill' || this.ui.tool === 'select')) || inScratch) {
+      if ((onStage && (TL.ui.drawsLine(this.ui.tool) || this.ui.tool === 'eraser' || this.ui.tool === 'fill' || this.ui.tool === 'select')) || inScratch) {
         // 十字
         ctx.save();
         ctx.lineCap = 'round';

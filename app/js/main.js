@@ -41,6 +41,8 @@
     fill: '<path d="M4.5 12.5L12 5l7 7-6.6 6.6a2 2 0 0 1-2.8 0L4.5 13.5a.7.7 0 0 1 0-1z"/><path d="M12 5L9.5 2.5"/><path d="M5 12.5h13.5"/><path d="M20.5 15.5s-1.6 2.2-1.6 3.4a1.6 1.6 0 0 0 3.2 0c0-1.2-1.6-3.4-1.6-3.4z"/>',
     lasso: '<path d="M12 4c4.7 0 8.5 2.4 8.5 5.4s-3.8 5.4-8.5 5.4c-1.3 0-2.5-.2-3.6-.5" stroke-dasharray="2.4 2.2"/><path d="M8.4 14.3C5.3 13.4 3.5 11.5 3.5 9.4 3.5 6.4 7.3 4 12 4"/><path d="M8.4 14.3c-.9 1.2-1 2.7-.2 3.7.9 1.1 2.6 1.1 3.3 0"/><circle cx="8.6" cy="14.3" r="1.3"/>',
     hand: '<path d="M8 12V5.5a1.5 1.5 0 0 1 3 0V11"/><path d="M11 10V4.5a1.5 1.5 0 0 1 3 0V11"/><path d="M14 10.5V6a1.5 1.5 0 0 1 3 0v7.5c0 4-2.5 7-6 7-2.5 0-4-1.2-5.5-3.4L3.8 14a1.5 1.5 0 0 1 2.4-1.8L8 14"/>',
+    line: '<path d="M5 19L19 5"/><circle cx="5" cy="19" r="1.4"/><circle cx="19" cy="5" r="1.4"/>',
+    ellipse: '<ellipse cx="12" cy="12" rx="8.5" ry="6.5"/>',
     eye: '<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.8"/>',
     eyeOff: '<path d="M4 4l16 16"/><path d="M9.9 5.8A9.6 9.6 0 0 1 12 5.5c6 0 9.5 6.5 9.5 6.5a17 17 0 0 1-3 3.7M6.2 7.4A16.7 16.7 0 0 0 2.5 12s3.5 6.5 9.5 6.5a9 9 0 0 0 4.3-1.1"/>',
   };
@@ -122,21 +124,29 @@
           ]),
         ]);
         grid.append(card);
-        if (d.work == null) missing.push([d, card.querySelector('.card-sub')]);
+        if (d.work == null || !d.edited) missing.push([d, card.querySelector('.card-sub')]);
       }
-      // 作業時間を覚えていない（前の版で描いた）作品は、記録から数えて覚えておく
+      // 作業時間と、最後に絵を変えた日時を覚えていない（前の版で描いた）作品は、記録から数えて覚えておく。
+      // 日時が変わって並び順も変わったら、最後に並べ直す
       const shown = this.shownAt = Date.now();
+      let moved = false;
       for (const [d, sub] of missing) {
         if (this.shownAt !== shown || !$('#editor').hidden) return; // 一覧を出し直した・作品を開いたらやめる
         const events = await TL.storage.loadEvents(d.id).catch(() => null);
         if (!events) continue;
-        d.work = TL.timelapse.workTime(events);
+        const work = TL.timelapse.workTime(events), updated = editedAt(d, events);
         const cur = await TL.storage.getDoc(d.id);
-        if (cur && cur.work == null) await TL.storage.putDoc({ ...cur, work: d.work });
+        if (!cur || (cur.work != null && cur.edited)) continue;
+        if (updated !== d.updated) moved = true;
+        Object.assign(d, { work, updated, edited: 1 });
+        await TL.storage.putDoc({ ...cur, work, updated, edited: 1 });
         sub.textContent = cardSub(d);
       }
+      if (moved && this.shownAt === shown && $('#editor').hidden) this.show();
     },
   };
+  // 作品一覧に出す日時：最後に絵を変えた時刻。ただし作品を作った（コピーした）時刻より前にはしない
+  const editedAt = (doc, events) => Math.max(TL.lastEdit(events), doc.created || 0);
   const cardSub = (d) => `${fmtDate(d.updated)}　${d.strokes ?? 0}本${d.work != null ? `　作業時間 ${TL.timelapse.formatMs(d.work)}` : ''}`;
 
   async function exportProjectFile(d) {
@@ -151,8 +161,9 @@
       const id = TL.uid();
       const meta = {
         id, name: doc.name || file.name.replace(/\.[^.]+$/, ''), width: doc.width, height: doc.height,
-        bg: events[0]?.bg || '#ffffff', created: doc.created || Date.now(), updated: Date.now(), strokes: 0,
+        bg: events[0]?.bg || '#ffffff', created: doc.created || Date.now(), strokes: 0,
       };
+      meta.updated = editedAt(meta, events) || Date.now();
       await TL.storage.putDoc(meta);
       for (let i = 0; i < events.length; i += 500) await TL.storage.appendEvents(id, i, events.slice(i, i + 500));
       await editor.open(id);
@@ -280,8 +291,8 @@
         pickColor: (hex) => this.pickColor(hex),
         pressure: (e) => this.view._pressure(e),
         smoothing: () => stabSigma(this.stabUI),
-        // 選択・移動の道具のときに開いたら、ペンに持ち替えて試せるようにする
-        beforeOpen: () => { if (!this.tool.brush) this.setTool('pen'); },
+        // 選択の道具のときに開いたら、ペンに持ち替えて試せるようにする（塗りつぶしはそのまま試せる）
+        beforeOpen: () => { if (!this.tool.brush && this.tool.id !== 'fill') this.setTool('pen'); },
         record: (data) => this.record('scratch', data),
       });
       const scratchBtn = $('#btn-scratch');
@@ -345,8 +356,9 @@
       tools.append(el('button', { class: 'tool', 'data-tool': 'pen', title: 'ペン（1：なめらか　2：ざらざら　3：ふんわり）\nShift を押しながらカーソルを動かすと、クリックしなくても描けます', 'aria-label': 'ペン', onclick: () => this.setTool('pen') }, [icon('pen'), el('span', { class: 'tool-label', text: 'ペン' })]));
       tools.append(el('button', { class: 'tool', 'data-tool': 'eraser', title: '消しゴム（E）\nShift を押しながらカーソルを動かすと、クリックしなくても消せます', 'aria-label': '消しゴム', onclick: () => this.setTool('eraser') }, [icon('eraser'), el('span', { class: 'tool-label', text: '消しゴム' })]));
       tools.append(el('button', { class: 'tool', 'data-tool': 'fill', title: '塗りつぶし（F）：線で囲まれたところを押すと塗ります\n押したまま左右に動かすと、どのくらいのすき間まで閉じているとみなすかが変わります', 'aria-label': '塗りつぶし', onclick: () => this.setTool('fill') }, [icon('fill'), el('span', { class: 'tool-label', text: '塗りつぶし' })]));
-      tools.append(el('button', { class: 'tool', 'data-tool': 'select', title: '選択（S）：線をクリックするか囲んで選び、移動・拡大縮小・削除\nShift を押しながらカーソルを動かすと、クリックしなくても囲んだり動かしたりできます', 'aria-label': '選択', onclick: () => this.setTool('select') }, [icon('lasso'), el('span', { class: 'tool-label', text: '選択' })]));
-      tools.append(el('button', { class: 'tool', 'data-tool': 'hand', title: '手のひら（スペースを押しながらでも移動できます）', 'aria-label': '手のひら', onclick: () => this.setTool('hand') }, [icon('hand'), el('span', { class: 'tool-label', text: '移動' })]));
+      tools.append(el('button', { class: 'tool', 'data-tool': 'line', title: '直線（L）：押したまま動かして離すか、始まりと終わりをクリックすると、まっすぐな線を引きます\nほぼ横・ほぼ縦の線は、まっすぐ横・縦にそろえます。押したまま動かすとき Shift を押していると 45° ごとにそろえます\nShift を押しながらカーソルを動かすと、クリックしなくても引けます（Shift を押したところから離したところまで）', 'aria-label': '直線', onclick: () => this.setTool('line') }, [icon('line'), el('span', { class: 'tool-label', text: '直線' })]));
+      tools.append(el('button', { class: 'tool', 'data-tool': 'ellipse', title: '円（O）：押したまま動かして離すか、2か所をクリックすると、その2点を角とする四角に収まる円を描きます\nほぼ丸いときは、まん丸にそろえます。押したまま動かすとき Shift を押していると必ずまん丸になります\nShift を押しながらカーソルを動かすと、クリックしなくても描けます（Shift を押したところから離したところまで）', 'aria-label': '円', onclick: () => this.setTool('ellipse') }, [icon('ellipse'), el('span', { class: 'tool-label', text: '円' })]));
+      tools.append(el('button', { class: 'tool', 'data-tool': 'select', title: '選択（S）：線をクリックするか囲んで選び、移動・拡大縮小・複製・削除\nShift を押しながらカーソルを動かすと、クリックしなくても囲んだり動かしたりできます', 'aria-label': '選択', onclick: () => this.setTool('select') }, [icon('lasso'), el('span', { class: 'tool-label', text: '選択' })]));
 
       $('#textures').replaceChildren(...TEXTURES.map((t) => el('button', {
         class: 'texture-btn', 'data-texture': t.id, title: `${t.label}（${t.key}）`, text: t.label,
@@ -410,8 +422,9 @@
         notify('塗りたいところを押してください。押したまま左右に動かすと、閉じているとみなすすき間の大きさを変えられます。', 6000);
       }
       this.view?.cancelFill();
+      this.view?.cancelShape();
       this.tool.id = id;
-      if (id === 'pen') {
+      if (drawsLine(id)) {
         this.tool.brush = this.texture;
         this.tool.size = this.prefs.draw.size;
         this.tool.opacity = this.prefs.draw.opacity;
@@ -432,7 +445,7 @@
       if (this.styling()) { this.applyStyle({ brush: id }); return; }
       this.texture = id;
       localStorage.setItem('tl.texture', id);
-      this.setTool('pen');
+      this.setTool(drawsLine(this.tool.id) ? this.tool.id : 'pen');
     },
 
     // ---- 選んだ線の描き方を左で変える ----
@@ -498,6 +511,44 @@
       if (this.styling()) this.applyStyle(L.ev.style);
     },
 
+    // ---- コピー・貼り付け ----
+    // コピーは、選んだ線のいまの見た目を控える（あとで元の線を動かしたり消したりしても、控えは変わらない）。
+    // 貼り付けは、描く先のレイヤーのいちばん上に少しずつずらして貼り、貼った線を選んだ状態にする（すぐ動かせるように）
+    copy() {
+      const sel = this.view.sel;
+      if (!sel.active || sel.busy) return false;
+      const items = sel.clipItems();
+      if (!items.length) return false;
+      this.clip = { items, n: 0 };
+      notify('コピーしました。⌘V で、描く先のレイヤーに貼り付けます。', 3000);
+      return true;
+    },
+
+    paste(clip = this.clip, layer = this.active) {
+      if (!clip || !this.engine || this.view.sel.busy) return false;
+      const L = this.engine.layers.get(layer);
+      if (!L) return false;
+      if (!L.visible) { notify('非表示のレイヤーには貼り付けられません。目のアイコンで表示してから貼り付けてください。'); return false; }
+      clip.n++;
+      const d = Math.round(((PASTE_STEP * clip.n) / this.view.view.s) * 10) / 10, t = Date.now();
+      const items = clip.items.map((v) => shifted(v, d, d, { id: TL.uid(), layer: L.id, t }));
+      if (this.tool.id !== 'select') this.setTool('select'); else this.view.sel.clear();
+      this.commit({ type: 'paste', id: TL.uid(), t, layer: L.id, items });
+      this.view.sel._setIds(items.map((it) => it.id));
+      this.view.redraw();
+      return true;
+    },
+
+    // その場で複製する（コピーの控えは変えない）。選んだ線が1つのレイヤーにあればそのレイヤーに、ばらばらなら描く先に貼る
+    duplicate() {
+      const sel = this.view.sel;
+      if (!sel.active || sel.busy) return false;
+      const items = sel.clipItems();
+      if (!items.length) return false;
+      const here = sel.layers();
+      return this.paste({ items, n: 0 }, here.size === 1 ? [...here][0] : this.active);
+    },
+
     // 選択枠の下に出す小さな操作バー
     buildSelectionBar() {
       const keep = el('input', { type: 'checkbox', id: 'sel-keep' });
@@ -506,6 +557,7 @@
       keep.addEventListener('change', () => { this.view.sel.keepWidth = keep.checked; localStorage.setItem('tl.keepWidth', keep.checked ? '1' : '0'); });
       const bar = el('div', { class: 'sel-bar', id: 'sel-bar', hidden: true }, [
         el('label', { class: 'sel-keep', title: 'オン：大きさを変えても線の太さはそのまま　オフ：線の太さも一緒に変わる' }, [keep, el('span', { text: '線の太さを変えない' })]),
+        el('button', { class: 'quiet', id: 'sel-dup', text: '複製', title: '選んだ線の写しを、少しずらして作る（⌘D）\n⌘C でコピーして、⌘V で描く先のレイヤーに貼り付けることもできます', onclick: () => this.duplicate() }),
         el('button', { class: 'quiet', id: 'sel-move', text: '別のレイヤーへ', title: '選んだ線を別のレイヤーへ移す', 'aria-haspopup': 'menu', onclick: () => this.toggleMoveMenu() }),
         el('button', { class: 'quiet danger', id: 'sel-remove', text: '消す', title: '選んだ線を消す（Delete）', onclick: () => this.view.sel.remove() }),
         el('button', { class: 'quiet', text: '選択をやめる', onclick: () => this.view.sel.clear() }),
@@ -563,7 +615,7 @@
       if (this.styling()) { this.applyStyle({ color: c }); return; } // 線を選んでいる間は、選んだ線の色を変える
       this.tool.color = c;
       localStorage.setItem('tl.color', c);
-      if (this.tool.id !== 'pen' && this.tool.id !== 'fill' && !this.styling()) this.setTool('pen');
+      if (!drawsLine(this.tool.id) && this.tool.id !== 'fill' && !this.styling()) this.setTool('pen');
       this.syncRail();
     },
 
@@ -669,7 +721,7 @@
       this.taperUI = { in: s.ti, out: s.to }; localStorage.setItem('tl.taper', JSON.stringify(this.taperUI));
       this.tool.taper = [taperPx(s.ti), taperPx(s.to)];
       this.noteColor(s.color);
-      this.setTool(this.tool.id === 'pen' || this.tool.id === 'fill' ? this.tool.id : 'pen');
+      this.setTool(drawsLine(this.tool.id) || this.tool.id === 'fill' ? this.tool.id : 'pen');
     },
 
     // タイルに並べるもの：「元」と覚えている線。光らせるのは、今の設定と同じもの
@@ -695,7 +747,9 @@
       const key = JSON.stringify([tiles.map(pickPreset), this.presets.list.map((p) => p.id), on]);
       if (key === this._presetKey) return;
       this._presetKey = key;
-      const dpr = window.devicePixelRatio || 1;
+      // 大きさが決まってから描く（左の欄がまだ出ていないうちに並べても、出たときに描く）
+      this._presetRO ||= new ResizeObserver((es) => es.forEach((e) => e.target._preset && paintPreset(e.target, e.target._preset, window.devicePixelRatio || 1)));
+      this._presetRO.disconnect();
       list.replaceChildren(...tiles.map((s, i) => {
         const orig = i === 0, id = orig ? null : s.id;
         const c = el('canvas');
@@ -704,14 +758,15 @@
           el('button', { class: 'preset-btn', title: tip, 'aria-label': tip, onclick: () => this.choosePreset(id) }, [c, orig ? el('span', { class: 'preset-tag', text: '元' }) : null]),
           orig ? null : el('button', { class: 'preset-del', title: 'この線を消す', 'aria-label': 'この線を消す', text: '×', onclick: () => this.deletePreset(id) }),
         ]);
-        requestAnimationFrame(() => paintPreset(c, s, dpr)); // 並べて大きさが決まってから描く
+        c._preset = s;
+        this._presetRO.observe(c);
         return node;
       }));
     },
 
     savePrefs() {
       if (this.tool.id === 'eraser') this.prefs.eraser.size = this.tool.size;
-      else if (this.tool.id === 'pen' || this.tool.id === 'fill' || this.tool.id === 'select') this.prefs.draw = { size: this.tool.size, opacity: this.tool.opacity };
+      else if (drawsLine(this.tool.id) || this.tool.id === 'fill' || this.tool.id === 'select') this.prefs.draw = { size: this.tool.size, opacity: this.tool.opacity };
       else return;
       localStorage.setItem('tl.toolPrefs', JSON.stringify(this.prefs));
     },
@@ -724,7 +779,7 @@
       const tex = ss ? (line ? TEX_OF[ss.brush] || 'pen' : null) : this.texture;
       document.querySelectorAll('.swatch').forEach((b) => b.setAttribute('aria-pressed', b.dataset.color === String(color).toLowerCase()));
       document.querySelectorAll('.texture-btn').forEach((b) => {
-        b.setAttribute('aria-pressed', (this.tool.id === 'pen' || !!ss) && b.dataset.texture === tex);
+        b.setAttribute('aria-pressed', (drawsLine(this.tool.id) || !!ss) && b.dataset.texture === tex);
         b.disabled = ss ? !line : this.tool.id === 'eraser' || (!this.tool.brush && this.tool.id !== 'fill');
       });
       $('#color-custom').value = color;
@@ -741,13 +796,14 @@
         const input = $(`#taper-${key}`);
         const px = ss ? (ss.taper?.[key === 'in' ? 0 : 1] || 0) : taperPx(this.taperUI[key]);
         if (!dragging(input)) input.value = ss ? sliderFromTaper(px) : this.taperUI[key];
-        input.disabled = ss ? !line : !isBrush || erase;
+        const round = !ss && this.tool.id === 'ellipse'; // 円には始まりと終わりがないので、入り・抜きは付けない
+        input.disabled = ss ? !line : !isBrush || erase || round;
         const label = $(`#taper-${key}-value`);
-        label.textContent = erase || (ss && !line) ? '—' : taperLabel(px);
-        label.title = erase ? '消しゴムには効きません' : px > 0 ? `絵の上で約${Math.round(px)}px（太さと同じ単位）` : '';
+        label.textContent = erase || round || (ss && !line) ? '—' : taperLabel(px);
+        label.title = erase ? '消しゴムには効きません' : round ? '円には付きません' : px > 0 ? `絵の上で約${Math.round(px)}px（太さと同じ単位）` : '';
       }
       $('#stabilizer').value = this.stabUI;
-      $('#stabilizer').disabled = !isBrush;
+      $('#stabilizer').disabled = !isBrush || this.tool.id === 'line' || this.tool.id === 'ellipse'; // 図形は手ぶれしない
       $('#stabilizer-value').textContent = stabLabel(this.stabUI);
       this.drawStrokePreview();
       $('#current-color').style.background = color;
@@ -766,7 +822,7 @@
       if (!W || !H) return;
       if (c.width !== W || c.height !== H) { c.width = W; c.height = H; }
       const ss = this.selStyle(); // 線を選んでいる間は、選んだ線の描き方を見せる
-      const tool = !ss ? this.tool : ss.pts ? { id: 'pen', brush: ss.brush, color: ss.color, size: ss.size, opacity: ss.opacity, taper: ss.taper || [0, 0] }
+      const tool = !ss ? (this.tool.id === 'ellipse' ? { ...this.tool, taper: [0, 0] } : this.tool) : ss.pts ? { id: 'pen', brush: ss.brush, color: ss.color, size: ss.size, opacity: ss.opacity, taper: ss.taper || [0, 0] }
         : { id: 'fill', color: ss.color, opacity: ss.opacity };
       TL.screen.paintSample(c, tool, this.view?.view.s || 1, this.engine?.bg || '#fff', dpr);
     },
@@ -952,7 +1008,7 @@
     drawMeta() {
       if (!this.engine || $('#editor').hidden) return;
       const n = this.engine.activeStrokeCount();
-      const all = this.engine.events.filter(TL.isMark).length;
+      const all = this.engine.events.reduce((a, ev) => a + TL.marksIn(ev), 0);
       $('#process-meta').textContent = `${n}本${all > n ? `（消した線 ${all - n}本）` : ''}　作業時間 ${TL.timelapse.formatMs(TL.timelapse.workTime(this.engine.events))}`;
     },
 
@@ -1175,7 +1231,7 @@
       ctx.imageSmoothingQuality = 'high';
       e.composite(ctx);
       const thumb = await new Promise((res) => c.toBlob(res, 'image/png'));
-      Object.assign(this.doc, { updated: Date.now(), strokes: e.activeStrokeCount(), work: TL.timelapse.workTime(e.events), thumb, activeLayer: this.active, bg: e.bg });
+      Object.assign(this.doc, { updated: editedAt(this.doc, e.events), edited: 1, strokes: e.activeStrokeCount(), work: TL.timelapse.workTime(e.events), thumb, activeLayer: this.active, bg: e.bg });
       await TL.storage.putDoc({ ...this.doc });
       if (final) await this.writer.flush();
     },
@@ -1252,13 +1308,16 @@
       if (mod && (k === '0')) { e.preventDefault(); this.view.fit(); return; }
       if (mod && (k === '=' || k === '+' || k === ';')) { e.preventDefault(); this.view.zoomAt(1.25); return; }
       if (mod && k === '-') { e.preventDefault(); this.view.zoomAt(0.8); return; }
+      if (mod && k === 'c' && this.view.sel.active && !this.view.sel.busy) { e.preventDefault(); this.copy(); return; }
+      if (mod && k === 'v' && this.clip) { e.preventDefault(); this.paste(); return; }
+      if (mod && k === 'd' && this.view.sel.active) { e.preventDefault(); this.duplicate(); return; }
       if (mod && k === 's') { e.preventDefault(); this.saveMeta(true).then(() => notify('保存しました。描いた内容は自動でも保存されています。')); return; }
       if (mod) return;
-      if (e.key === 'Escape' && (this.view.cancelFill() || this.view.sel.cancel())) return;
+      if (e.key === 'Escape' && (this.view.cancelFill() || this.view.cancelShape() || this.view.sel.cancel())) return;
       if ((e.key === 'Delete' || e.key === 'Backspace') && this.view.sel.remove()) { e.preventDefault(); return; }
       const tex = TEXTURES.find((t) => t.key === k);
       if (tex) { this.setTexture(tex.id); return; }
-      const map = { e: 'eraser', f: 'fill', h: 'hand', s: 'select' };
+      const map = { e: 'eraser', f: 'fill', l: 'line', o: 'ellipse', s: 'select' };
       if (map[k]) { this.setTool(map[k]); return; }
       if (k === '[' || k === ']') {
         const ss = this.selStyle();
@@ -1307,11 +1366,26 @@
   const stabSigma = (v) => 55 * (v / 100) ** 2.2;
   const stabLabel = (v) => (v < 25 ? '弱め' : v < 60 ? 'ふつう' : v < 85 ? '強め' : '最大');
   const taperLabel = (px) => (px <= 0 ? 'なし' : px < 30 ? '短め' : px < 90 ? 'ふつう' : px < 170 ? '長め' : '最長');
+  // 貼り付けるたびにずらす量（画面の px）
+  const PASTE_STEP = 16;
+  // 線の写しを (dx, dy) ずらして作る。extra で id などを差し替える
+  const shifted = (v, dx, dy, extra) => {
+    const o = { ...v, ...extra };
+    for (const k of ['pts', 'poly', 'tris']) {
+      if (!v[k]) continue;
+      const st = k === 'pts' ? 4 : 2, a = new Float32Array(v[k]);
+      for (let i = 0; i < a.length; i += st) { a[i] += dx; a[i + 1] += dy; }
+      o[k] = a;
+    }
+    return o;
+  };
+  // 線を引く道具（ペンと図形）。質感・太さ・濃さ・入り抜きはどれも同じ設定を使う
+  const drawsLine = (id) => id === 'pen' || id === 'line' || id === 'ellipse';
   const sizeFromSlider = (v) => Math.round(0.5 * Math.pow(240, v / 100) * 10) / 10;
   const sliderFromSize = (s) => Math.round((Math.log(s / 0.5) / Math.log(240)) * 100);
   const sizeLabel = (s) => `${s < 10 ? s.toFixed(1) : Math.round(s)}px`;
   // タイムラプスの「画面全体」で道具欄を描き直すときにも使う
-  TL.ui = { PALETTE, TEXTURES, ICONS, taperPx, taperLabel, stabLabel, sizeLabel, sliderFromSize };
+  TL.ui = { PALETTE, TEXTURES, ICONS, drawsLine, taperPx, taperLabel, stabLabel, sizeLabel, sliderFromSize };
 
   // 続けて呼ばれても ms に1回だけ fn を呼ぶ（最後の呼び出しの後にも必ず1回呼ぶ）
   const throttle = (fn, ms) => {
@@ -1402,7 +1476,7 @@
 
     updateMeta() {
       const { w, h } = this.outputSize();
-      const strokes = this.tl.items.filter((i) => TL.isMark(i.ev)).length;
+      const strokes = this.tl.items.reduce((a, i) => a + TL.marksIn(i.ev), 0);
       const undos = this.tl.items.filter((i) => i.ev.type === 'undo').length;
       $('#tl-meta').textContent = `作業時間 ${TL.timelapse.formatMs(TL.timelapse.workTime(editor.engine.events))}　${strokes}本の線${undos ? `・取り消し ${undos}回` : ''}　→　${$('#tl-seconds').value}秒の動画（${w}×${h}）`;
     },

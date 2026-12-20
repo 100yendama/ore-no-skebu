@@ -130,7 +130,7 @@ check('タイムラプスの最後は今の絵と同じ', r.end);
 
 // 囲んで選ぶと、線と一緒に塗りも動かせる
 await page.keyboard.press('s');
-await draw([[220, 230], [420, 230], [420, 430], [220, 430], [220, 232]]);
+await draw([[245, 230], [420, 230], [420, 430], [245, 430], [245, 232]]);
 check('囲むと線と塗りが一緒に選ばれる', await page.evaluate(() => TL.app.editor.view.sel.ops().map((o) => o.ev.type).sort().join()) === 'fill,fill,stroke');
 await page.waitForTimeout(200);
 await page.mouse.move(350, 330); await page.mouse.down(); await page.mouse.move(350, 520, { steps: 6 }); await page.mouse.up(); await page.waitForTimeout(200);

@@ -1,4 +1,4 @@
-// 試し書きの確認：見本の線を押すと開き、いまの設定で描けて、作品には何も残らないか
+// 試し書きの確認：見本の線を押すと開き、いまの設定で描けて（直線・円・塗りつぶしも）、作品には何も残らないか
 import { chromium } from 'playwright-core';
 import { pathToFileURL } from 'node:url';
 const browser = await chromium.launch({ executablePath: '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', headless: true });
@@ -112,6 +112,91 @@ check('閉じたあとはキャンバスにふつうに描ける', await docEven
 await page.click('#btn-scratch');
 await page.click('#scratch-close');
 check('閉じるボタンで閉じる', !(await isOpen()));
+
+// 直線・円・塗りつぶしも試せる（キャンバスと同じ操作。作品には残らない）
+const evA = await docEvents();
+const last = () => page.evaluate(() => { const s = TL.app.editor.scratch.strokes.at(-1); return s && { poly: !!s.poly, n: s.pts ? s.pts.length / 4 : 0, pts: s.pts ? [...s.pts] : null, taper: s.taper || null }; });
+const sc = (fx, fy) => [box.x + box.w * fx, box.y + box.h * fy];
+const click2 = async (x, y) => { await send('mousePressed', x, y); await send('mouseReleased', x, y, 0); await page.waitForTimeout(40); };
+await page.keyboard.press('l');
+await page.click('#btn-scratch'); await page.click('#scratch-clear');
+check('直線の道具のまま開く', await isOpen() && await page.evaluate(() => TL.app.editor.tool.id) === 'line');
+{ // 押したまま動かす。ほぼ横はまっすぐ横にそろう
+  const [ax, ay] = sc(0.15, 0.3), [bx] = sc(0.85, 0.3);
+  await send('mousePressed', ax, ay);
+  for (let i = 1; i <= 10; i++) await send('mouseMoved', ax + (bx - ax) * i / 10, ay + 3 * i / 10);
+  await send('mouseReleased', bx, ay + 3, 0); await page.waitForTimeout(60);
+  const L = await last(), ys = L ? L.pts.filter((_, i) => i % 4 === 1) : [];
+  check('試し書きに直線を引ける（ほぼ横はまっすぐ横）', await nStrokes() === 1 && !L.poly && Math.max(...ys) - Math.min(...ys) < 1e-3 && L.taper, JSON.stringify({ n: L?.n, dy: Math.max(...ys) - Math.min(...ys) }));
+}
+{ // 2か所のクリック
+  const [ax, ay] = sc(0.2, 0.5), [bx, by] = sc(0.6, 0.8);
+  await click2(ax, ay);
+  check('1か所目のクリックではまだ引かない', await nStrokes() === 1);
+  await send('mouseMoved', (ax + bx) / 2, (ay + by) / 2, 0);
+  await click2(bx, by);
+  check('2か所のクリックで直線を引ける', await nStrokes() === 2);
+  await click2(ax, ay);
+  await page.keyboard.press('Escape');
+  check('引いている途中の Esc はやめるだけで、試し書きは閉じない', await isOpen() && await nStrokes() === 2 && !(await page.evaluate(() => TL.app.editor.scratch.shape)));
+}
+{ // Shift を押したところから離したところまで引く（Shift でそろえない）
+  const [ax, ay] = sc(0.1, 0.9), [bx, by] = sc(0.5, 0.6);
+  await send('mouseMoved', ax, ay, 0);
+  await page.keyboard.down('Shift');
+  for (let i = 1; i <= 10; i++) await send('mouseMoved', ax + (bx - ax) * i / 10, ay + (by - ay) * i / 10, 0);
+  await page.keyboard.up('Shift'); await page.waitForTimeout(60);
+  const L = await last(), r = await page.evaluate(() => TL.app.editor.scratch.dpr), p = L.pts;
+  const ang = Math.atan2(p.at(-3) - p[1], p.at(-4) - p[0]) * 180 / Math.PI;
+  check('Shift を押しながら動かすと直線を引ける（45° にそろえない）', await nStrokes() === 3 && Math.abs(Math.abs(ang) - 45) > 3, `${ang.toFixed(1)}°`);
+}
+await page.click('#scratch-clear');
+await page.keyboard.press('o');
+check('円の道具に持ち替えても閉じない', await isOpen());
+{ // まん丸に近い円は丸にそろい、閉じた輪になる。入り抜きは付かない
+  const [ax, ay] = sc(0.3, 0.15), [bx, by] = [ax + box.h * 0.7, ay + box.h * 0.7 + 4];
+  await send('mousePressed', ax, ay);
+  for (let i = 1; i <= 10; i++) await send('mouseMoved', ax + (bx - ax) * i / 10, ay + (by - ay) * i / 10);
+  await send('mouseReleased', bx, by, 0); await page.waitForTimeout(60);
+  const L = await last(), p = L.pts;
+  check('試し書きに円を引ける（閉じた輪・入り抜きなし）', await nStrokes() === 1 && Math.hypot(p[0] - p.at(-4), p[1] - p.at(-3)) < 1e-3 && !L.taper);
+}
+// 塗りつぶし：円の中を押すと中だけ塗る
+await page.keyboard.press('f');
+{
+  const [cx, cy] = sc(0.3, 0.15).map((v, i) => v + box.h * 0.35 + (i ? 2 : 0));
+  const px = (x, y) => page.evaluate(([x, y]) => { const S = TL.app.editor.scratch, r = S.canvas.getBoundingClientRect(); return [...S.ink.getContext('2d').getImageData(Math.round((x - r.left) * S.dpr), Math.round((y - r.top) * S.dpr), 1, 1).data]; }, [x, y]);
+  await send('mousePressed', cx, cy);
+  const guide = await page.evaluate(() => !!TL.app.editor.scratch.fill);
+  await page.waitForTimeout(60);
+  await page.screenshot({ path: 'out/e2e/scratch-fill.png', clip: { x: box.x - 20, y: box.y - 50, width: box.w + 40, height: box.h + 70 } });
+  await send('mouseReleased', cx, cy, 0); await page.waitForTimeout(60);
+  const L = await last(), inside = await px(cx, cy), outside = await px(...sc(0.9, 0.85));
+  check('試し書きで塗りつぶせる（囲んだ中だけ）', guide && await nStrokes() === 2 && L.poly && inside[3] > 200 && outside[3] === 0, JSON.stringify({ inside, outside }));
+  check('塗りつぶしの道具のまま', await page.evaluate(() => TL.app.editor.tool.id) === 'fill');
+  await page.keyboard.press('Meta+z');
+  check('塗りつぶしも ⌘Z で取り消せる', await nStrokes() === 1 && (await px(cx, cy))[3] === 0);
+  await page.keyboard.press('Meta+Shift+z');
+}
+check('直線・円・塗りつぶしを試しても作品には残らない', await docEvents() === evA);
+// 閉じてから塗りつぶしの道具で開いても、ペンに持ち替わらない
+await page.click('#scratch-close'); await page.click('#btn-scratch');
+check('塗りつぶしの道具で開くと、塗りつぶしのまま', await page.evaluate(() => TL.app.editor.tool.id) === 'fill');
+await page.click('#scratch-close');
+// 画面全体のタイムラプスに、試し書きの円と塗りが映る（塗りは押したところから広がる）
+const rec = await page.evaluate(() => {
+  const ev = TL.app.editor.engine.events, ops = ev.filter((e) => e.type === 'screen' && e.k === 'scratch').map((e) => e.op);
+  const tl = TL.timelapse.build(ev, { screen: true });
+  const S = new TL.screen.Script(tl, { engine: TL.app.editor.engine, doc: TL.app.editor.doc, geo: TL.screen.measure() });
+  const P = new TL.screen.Painter(S), r = new TL.timelapse.Renderer(tl), c = TL.makeCanvas(1400, 900);
+  const fills = S.targets.filter((t) => t.kind === 'sdraw' && t.s.poly), f = fills.at(-1);
+  const ink = (cv) => { const d = cv.getContext('2d').getImageData(0, 0, cv.width, cv.height).data; let n = 0; for (let i = 3; i < d.length; i += 4) if (d[i] > 200) n++; return n; };
+  P.frame(c, f.start + 1, r); const a = ink(P.sTmp);
+  P.frame(c, f.start + (f.end - f.start) * 0.5, r); const b = ink(P.sTmp);
+  P.frame(c, f.end - 1, r); const d = ink(P.sTmp); // 直後に ⌘Z で取り消していて、終わった瞬間はそちらと重なることがあるので、終わる直前で見る
+  return { fill: ops.filter((o) => o === 'fill').length, dur: f.end - f.start, a, b, d };
+});
+check('試し書きの塗りつぶしが記録され、画面全体のタイムラプスで広がって映る', rec.fill === 1 && rec.dur > 0 && rec.a < rec.b && rec.b < rec.d, JSON.stringify(rec));
 
 check('コンソールエラーなし', errors.length === 0, errors.join(' | '));
 await browser.close();

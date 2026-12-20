@@ -94,8 +94,10 @@ for (const [name, key] of [['ペン', '1'], ['消しゴム', 'e']]) {
   await send('mouseReleased', ...at(140));
   await page.waitForTimeout(100);
   const b = await grab(false);
-  let diff = 0, ink = 0, big = 0; for (let i = 0; i < a.length; i++) { if (b[i] < 128) ink++; if (Math.abs(a[i] - b[i]) > 40) { diff++; if (Math.abs(a[i] - b[i]) > 80) big++; } }
-  // 区間ごとに塗るので縁がわずかに濃く重なる（taper-check と同じ）。大きな差は、離した瞬間に最後の 1px 未満が届く終点の数画素だけのはず
+  // 終点の丸い先端は、離した瞬間に最後の点が届いて描き足されるので比べない（描くところの位置によっては、先端の半分ほどが離したときに出る）
+  const [W, ex, ey, er] = await page.evaluate(() => { const e = TL.app.editor.engine, ev = e.events.filter((x) => x.type === 'stroke').at(-1), n = ev.pts.length; return [e.width, ev.pts[n - 4], ev.pts[n - 3], ev.size / 2 + 2]; });
+  let diff = 0, ink = 0, big = 0; for (let i = 0; i < a.length; i++) { if (b[i] < 128) ink++; if (Math.abs(a[i] - b[i]) > 40) { diff++; if (Math.abs(a[i] - b[i]) > 80 && Math.hypot((i % W) + 0.5 - ex, Math.floor(i / W) + 0.5 - ey) > er) big++; } }
+  // 区間ごとに塗るので縁がわずかに濃く重なる（taper-check と同じ）。終点の先端のほかに大きな差はないはず
   check(`最大でも描画中の表示と確定した線が一致（${name}）`, diff < ink * 0.03 && big <= 5, `（差のある画素 ${diff} / 線の画素 ${ink}、大きな差 ${big}）`);
 }
 await page.screenshot({ path: 'out/e2e/stabilizer-strength.png' });

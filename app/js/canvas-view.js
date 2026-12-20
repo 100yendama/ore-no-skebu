@@ -14,6 +14,52 @@ const wheelZoom = {
   },
 };
 
+// 図形（直線・円）を、ふつうの線の記録にする。手で引いた線と同じように選んだり、描き方を変えたりできる。
+// 点はほぼ等間隔に置き、時刻はほどよい速さで引いたことにする（タイムラプスで、始まりから伸びていくように見える）
+TL.shapes = {
+  SNAP_DEG: 3,       // 横・縦からこの角度以内の直線は、まっすぐ横・縦にそろえる
+  ROUND: 0.06,       // 縦と横の長さの差がこの割合以内の円は、まん丸にそろえる
+  SPEED: 0.8,        // 引いたことにする速さ（絵の上の px / ms）
+  // 押したところ (x0, y0) と今のところ (x1, y1) から、そろえたあとの形を返す
+  geom(kind, x0, y0, x1, y1, shift) {
+    const dx = x1 - x0, dy = y1 - y0;
+    if (kind === 'line') {
+      const len = Math.hypot(dx, dy);
+      let a = Math.atan2(dy, dx);
+      const step = shift ? Math.PI / 4 : Math.PI / 2, snapped = Math.round(a / step) * step;
+      if (shift || Math.abs(a - snapped) <= (TL.shapes.SNAP_DEG * Math.PI) / 180) a = snapped;
+      return { kind, x0, y0, x1: x0 + Math.cos(a) * len, y1: y0 + Math.sin(a) * len, len };
+    }
+    let w = Math.abs(dx), h = Math.abs(dy);
+    const big = Math.max(w, h);
+    if (shift) w = h = big;
+    else if (big > 0 && Math.abs(w - h) <= big * TL.shapes.ROUND) w = h = (w + h) / 2;
+    const sx = dx < 0 ? -1 : 1, sy = dy < 0 ? -1 : 1;
+    return { kind, cx: x0 + (sx * w) / 2, cy: y0 + (sy * h) / 2, rx: w / 2, ry: h / 2, len: big };
+  },
+  // 形 g を、tool の描き方の線の記録にする
+  stroke(g, tool, layer, t) {
+    const step = Math.max(0.5, Math.min(2, tool.size / 4)), pts = [];
+    let dur;
+    if (g.kind === 'line') {
+      const n = Math.max(1, Math.ceil(g.len / step));
+      dur = g.len > 0 ? Math.min(900, Math.max(120, g.len / TL.shapes.SPEED)) : 0;
+      for (let i = 0; i <= n; i++) { const k = i / n; pts.push(g.x0 + (g.x1 - g.x0) * k, g.y0 + (g.y1 - g.y0) * k, 1, dur * k); }
+    } else {
+      const a = g.rx, b = g.ry, C = Math.PI * (3 * (a + b) - Math.sqrt((3 * a + b) * (a + 3 * b))); // まわりの長さ（近似）
+      const n = Math.max(16, Math.ceil(C / step));
+      dur = Math.min(1500, Math.max(250, C / TL.shapes.SPEED));
+      // てっぺんから時計回りに一周する。最後の点は最初の点に重ねて閉じる
+      for (let i = 0; i <= n; i++) { const th = -Math.PI / 2 + (i / n) * Math.PI * 2; pts.push(g.cx + Math.cos(th) * a, g.cy + Math.sin(th) * b, 1, dur * (i / n)); }
+    }
+    const ev = { type: 'stroke', id: TL.uid(), t, layer, brush: tool.brush, color: tool.color, size: tool.size, opacity: tool.opacity, pts: new Float32Array(pts), shape: g.kind };
+    // 入り・抜きは直線にだけ付ける（円には始まりと終わりがないので、付けると継ぎ目が細くなる）
+    const tp = g.kind === 'line' && tool.taper ? tool.taper.map((v) => Math.round(v * 10) / 10) : null;
+    if (tp && (tp[0] > 0 || tp[1] > 0)) ev.taper = tp;
+    return ev;
+  },
+};
+
 TL.CanvasView = class CanvasView {
   constructor(container, host) {
     this.host = host; // { engine, tool(), activeLayer(), commit(ev), pickColor(hex), notify(msg) }
@@ -36,12 +82,14 @@ TL.CanvasView = class CanvasView {
     this.overrides = null;  // 範囲選択のドラッグ中に、レイヤーの代わりに表示するキャンバス
     this.selPointer = null;
     this.fill = null;       // 塗りつぶしで押している間 { id, layer, f, x0, gap0, gap, ev, stale }
+    this.shape = null;      // 図形を引いている間 { kind, layer, id, down, moved, x0, y0, x1, y1, shift, ev, stale }
 
     new ResizeObserver(() => this.resize()).observe(container);
     this._bind();
     const loop = () => {
       if (this.stroke?.tailStale) this._flushLive();
       if (this.fill?.stale) this._renderFill();
+      if (this.shape?.stale) this._renderShape();
       if (this.needsDraw) { this.needsDraw = false; this._draw(); }
       requestAnimationFrame(loop);
     };
@@ -163,6 +211,7 @@ TL.CanvasView = class CanvasView {
     const p = this._pending();
     if (!p) return null;
     if (this.fill) return { ...p, stroke: this.fill.ev, key: this.fill.ev };
+    if (this.shape) return { ...p, stroke: this.shape.ev, key: this.shape.ev };
     const st = this.stroke;
     if (st.snapVer !== st.ver) {
       st.snapVer = st.ver;
@@ -174,6 +223,7 @@ TL.CanvasView = class CanvasView {
 
   _pending() {
     if (this.fill) return { layerId: this.fill.layer, work: this.work };
+    if (this.shape) return this.shape.ev && (this.shape.moved || !this.shape.byKey) ? { layerId: this.shape.layer, work: this.work } : null;
     const st = this.stroke;
     if (!st || !st.started) return null;
     if (st.erase) return { layerId: st.layer, work: this.work };
@@ -187,8 +237,11 @@ TL.CanvasView = class CanvasView {
     c.addEventListener('pointermove', (e) => this._move(e));
     c.addEventListener('pointerup', (e) => this._up(e));
     c.addEventListener('pointercancel', (e) => this._up(e, true));
+    // 押している間に捕まえていたカーソルを放された（離したことが届かないまま、ほかへ持っていかれた）ときも、離したのと同じにする
+    c.addEventListener('lostpointercapture', (e) => { if (this._pressing(e.pointerId)) this._release(e.pointerId, e.pointerType); });
     c.addEventListener('pointerleave', () => {
       if (this.stroke?.byKey) this._endKeyStroke();
+      if (this.shape?.byKey) this._endKeyShape();
       this.hover = null; this.sel.hoverId = null; this.redraw();
     });
     c.addEventListener('wheel', (e) => {
@@ -211,13 +264,20 @@ TL.CanvasView = class CanvasView {
       if (/INPUT|TEXTAREA|SELECT/.test(a?.tagName) && a.type !== 'range') return;
       if (document.getElementById('timelapse')?.hidden === false) return;
       const p = this.lastPtr;
-      if (this.stroke || this.pan || this.spaceDown || !this.hover || !p || p.pointerType !== 'mouse') return;
+      if (this.stroke || this.shape || this.pan || this.spaceDown || !this.hover || !p || p.pointerType !== 'mouse') return;
       // 選択も同じように、押さずに囲んだり、枠やつまみを動かしたりできる。
       // 押しただけでは始めず、少し動かしてから始める（⇧⌘Z のように Shift を先に押すキーで、選んだ線が外れないように）
       if (this.host.tool().id === 'select') {
         if (this.selPointer != null || this.fill) return;
         const r = this.canvas.getBoundingClientRect();
         this.selKey = { id: p.pointerId, x: p.clientX, y: p.clientY, doc: this.toDoc(p.clientX, p.clientY), px: p.clientX - r.left, py: p.clientY - r.top, started: false };
+        return;
+      }
+      // 図形も同じように、Shift を押したところから、Shift を離したところまで引く。選択と同じく、少し動かしてから見せる
+      // （Shift を押している代わりなので、このときの Shift ではそろえない）
+      if (CanvasView.isShape(this.host.tool().id)) {
+        const [x, y] = this.toDoc(p.clientX, p.clientY);
+        this._startShape({ pointerId: p.pointerId, clientX: p.clientX, clientY: p.clientY, shiftKey: false, byKey: true }, x, y);
         return;
       }
       if (!this.host.tool().brush) return;
@@ -228,11 +288,16 @@ TL.CanvasView = class CanvasView {
     window.addEventListener('keyup', (e) => {
       if (e.key !== 'Shift') return;
       if (this.stroke?.byKey) this._endKeyStroke();
+      if (this.shape?.byKey) this._endKeyShape();
       if (this.selKey) this._endKeySelect(false);
     });
     // Shift を押したままほかのキーを押したら（⇧⌘Z など）、まだ動かしていない選択は始めない
-    window.addEventListener('keydown', (e) => { if (e.key !== 'Shift' && this.selKey && !this.selKey.started) this.selKey = null; });
-    window.addEventListener('blur', () => { if (this.stroke?.byKey) this._endKeyStroke(); if (this.selKey) this._endKeySelect(true); });
+    window.addEventListener('keydown', (e) => {
+      if (e.key === 'Shift') return;
+      if (this.selKey && !this.selKey.started) this.selKey = null;
+      if (this.shape?.byKey && !this.shape.moved) this.cancelShape();
+    });
+    window.addEventListener('blur', () => { if (this.stroke?.byKey) this._endKeyStroke(); if (this.shape?.byKey) this.cancelShape(); if (this.selKey) this._endKeySelect(true); });
   }
 
   // Shift で描いた線を終える。押してすぐ離しただけ（動かしていない）なら点を残さない
@@ -241,6 +306,11 @@ TL.CanvasView = class CanvasView {
     if (!st?.byKey) return;
     if (st.pts.length <= 4) { this._cancelStroke(); this.redraw(); return; }
     this._endStroke({ clientX: p.clientX, clientY: p.clientY, timeStamp: performance.now() });
+  }
+
+  // Shift で引いた図形を終える。動かさずに離しただけなら何も描かない
+  _endKeyShape() {
+    if (this.shape?.moved) this._endShape(); else this.cancelShape();
   }
 
   // Shift で始めた選択を終える（離したところで、ボタンを離したのと同じにする）
@@ -252,14 +322,36 @@ TL.CanvasView = class CanvasView {
     if (cancelled) this.sel.cancel(); else this.sel.up();
   }
 
+  // ボタンを押して始めた操作（線・図形・塗りつぶし・選択・表示の移動）を、そのカーソルで続けているところか。
+  // Shift で始めた操作はボタンを押していないので含めない
+  _pressing(id) {
+    return (!!this.stroke && this.stroke.id === id && !this.stroke.byKey) || (!!this.pan && this.pan.id === id) || this.fill?.id === id
+      || (this.selPointer === id && !this.selKey?.started) || (!!this.shape?.down && this.shape.id === id && !this.shape.byKey);
+  }
+
+  // 離したことが届かなかった操作を、最後にボタンを押していたところで離したことにして終える。
+  // タッチパッドで描いたまま画面の外へ出て戻ったときなどに、押していないのに線が伸び続けないように
+  _release(id, pointerType) {
+    const p = this.lastPressed || {};
+    this._up({ pointerId: id, pointerType, clientX: p.clientX ?? 0, clientY: p.clientY ?? 0, timeStamp: p.timeStamp ?? performance.now() });
+    // 捕まえたままにしておくと、あとでブラウザが放したときに、カーソルが出ていったことになって Shift で描く線が切れる
+    try { if (this.canvas.hasPointerCapture(id)) this.canvas.releasePointerCapture(id); } catch (_) { /* もう放れている */ }
+  }
+
   _down(e) {
-    if (this.stroke?.byKey || this.selKey?.started) return; // Shift で描いて（選んで）いる途中のクリックは無視する
+    if (this.stroke?.byKey || this.shape?.byKey || this.selKey?.started) return; // Shift で描いて（選んで）いる途中のクリックは無視する
+    // 前に押したまま離したことが届いていなければ、先に終えておく（描きかけの画が次の線に混ざらないように）
+    for (const id of new Set([this.stroke?.id, this.pan?.id, this.fill?.id, this.selPointer, this.shape?.down ? this.shape.id : undefined])) {
+      if (id != null && this._pressing(id) && !(e.pointerType === 'touch' && this.touches.has(id))) this._release(id, 'mouse');
+    }
+    if (e.pointerType !== 'touch') this.lastPressed = { clientX: e.clientX, clientY: e.clientY, timeStamp: e.timeStamp };
     if (e.pointerType === 'pen') this.penSeen = true;
     if (e.pointerType === 'touch') {
       this.touches.set(e.pointerId, [e.clientX, e.clientY]);
       if (this.touches.size === 2) {
         if (this.stroke) this._cancelStroke();
         this.cancelFill();
+        this.cancelShape();
         this._startPinch();
         return;
       }
@@ -269,6 +361,8 @@ TL.CanvasView = class CanvasView {
     if (e.button !== 0 && e.pointerType === 'mouse') return;
     const [x, y] = this.toDoc(e.clientX, e.clientY);
     if (e.altKey) { this._pick(x, y); return; }
+    if (this.shape) { this._moveShape(x, y, e.shiftKey); this._endShape(); return; } // 2か所クリックで引いている途中：ここで終える
+    if (CanvasView.isShape(this.host.tool().id)) { this._startShape(e, x, y); return; }
     if (this.host.tool().id === 'select') {
       const r = this.canvas.getBoundingClientRect();
       this.canvas.setPointerCapture(e.pointerId);
@@ -281,6 +375,11 @@ TL.CanvasView = class CanvasView {
   }
 
   _move(e) {
+    if (e.pointerType !== 'touch') {
+      // ボタンを押していない動きが来たのに、押して始めた操作が続いていたら、離したことが届かなかったので終える
+      if (e.buttons === 0 && this._pressing(e.pointerId)) this._release(e.pointerId, e.pointerType);
+      else if (e.buttons) this.lastPressed = { clientX: e.clientX, clientY: e.clientY, timeStamp: e.timeStamp };
+    }
     if (e.pointerType === 'touch' && this.touches.has(e.pointerId)) {
       this.touches.set(e.pointerId, [e.clientX, e.clientY]);
       if (this.pinch) { this._updatePinch(); return; }
@@ -294,6 +393,12 @@ TL.CanvasView = class CanvasView {
     this.hover = e.pointerType === 'touch' ? null : this.toDoc(e.clientX, e.clientY);
     this.lastPtr = { pointerId: e.pointerId, pointerType: e.pointerType, clientX: e.clientX, clientY: e.clientY };
     if (this.fill?.id === e.pointerId) { this._dragFill(e); return; }
+    if (this.shape) {
+      const S = this.shape;
+      if (S.down && S.id === e.pointerId && Math.hypot(e.clientX - S.px, e.clientY - S.py) >= 4) S.moved = true;
+      this._moveShape(...this.hover || this.toDoc(e.clientX, e.clientY), e.shiftKey && !S.byKey);
+      return;
+    }
     const k = this.selKey;
     if (k && !k.started && k.id === e.pointerId && Math.hypot(e.clientX - k.x, e.clientY - k.y) >= 4) {
       k.started = true; // 押した位置でボタンを押したことにする
@@ -326,6 +431,13 @@ TL.CanvasView = class CanvasView {
     }
     if (this.pan && this.pan.id === e.pointerId) { this.pan = null; this.canvas.style.cursor = this.spaceDown ? 'grab' : ''; return; }
     if (this.fill?.id === e.pointerId) { if (cancelled) this.cancelFill(); else this._endFill(); return; }
+    if (this.shape?.down && this.shape.id === e.pointerId) {
+      if (this.shape.byKey) return; // Shift を離すまで続ける
+      if (cancelled) { this.cancelShape(); return; }
+      this.shape.down = false;
+      if (this.shape.moved) this._endShape(); // 押したまま動かして離した。動かさずに離したら、次のクリックで終える
+      return;
+    }
     if (this.selPointer === e.pointerId) {
       if (this.selKey?.started) return; // Shift を離すまで続ける
       this.selPointer = null;
@@ -446,6 +558,54 @@ TL.CanvasView = class CanvasView {
     ctx.fillStyle = 'rgba(34,38,42,0.85)';
     ctx.beginPath(); ctx.roundRect(bx, by, tw + 16, 22, 4); ctx.fill();
     ctx.fillStyle = '#fff'; ctx.fillText(text, bx + 8, by + 11.5);
+  }
+
+  // ---- 図形（直線・円） ----
+  // 押したまま動かして離すか、始まりと終わりの2か所をクリックして引く（長いドラッグをしなくて済むように）。
+  // 引いている間は、仕上がりと同じ線をレイヤーの写しに描いて見せる
+  static isShape(id) { return id === 'line' || id === 'ellipse'; }
+
+  _startShape(e, x, y) {
+    const layer = this.host.activeLayer();
+    if (!layer) return;
+    if (!layer.visible) { this.host.notify('非表示のレイヤーには描けません。目のアイコンで表示してから描いてください。'); return; }
+    if (!e.byKey) try { this.canvas.setPointerCapture(e.pointerId); } catch (_) { /* 捕まえられなくても描ける */ }
+    this.shape = { kind: this.host.tool().id, layer: layer.id, id: e.pointerId, down: true, byKey: !!e.byKey, moved: false, px: e.clientX, py: e.clientY, x0: x, y0: y, x1: x, y1: y, shift: e.shiftKey, t0: Date.now(), ev: null, stale: true };
+    this.redraw();
+  }
+
+  _moveShape(x, y, shift) {
+    const S = this.shape;
+    S.x1 = x; S.y1 = y; S.shift = shift; S.stale = true;
+  }
+
+  _renderShape() {
+    const S = this.shape, w = this.work.getContext('2d'), L = this.engine.layers.get(S.layer);
+    S.stale = false;
+    if (!L) return;
+    S.g = TL.shapes.geom(S.kind, S.x0, S.y0, S.x1, S.y1, S.shift);
+    S.ev = TL.shapes.stroke(S.g, this.host.tool(), S.layer, S.t0);
+    w.globalCompositeOperation = 'copy';
+    w.drawImage(L.canvas, 0, 0);
+    w.globalCompositeOperation = 'source-over';
+    TL.brushes.drawStroke(this.work, this.engine.scratch, S.ev);
+    this.redraw();
+  }
+
+  _endShape() {
+    const S = this.shape;
+    if (S.stale || !S.ev) this._renderShape();
+    this.shape = null;
+    // 同じところを2回クリックしただけのときは、何も描かない
+    if (S.ev && S.g.len * this.view.s >= 3) this.host.commit({ ...S.ev, t: S.t0 });
+    this.redraw();
+  }
+
+  cancelShape() {
+    if (!this.shape) return false;
+    this.shape = null;
+    this.redraw();
+    return true;
   }
 
   // ---- ストローク ----

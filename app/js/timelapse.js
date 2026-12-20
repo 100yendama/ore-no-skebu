@@ -35,6 +35,8 @@ TL.timelapse = (() => {
           const moves = ev.moves.filter(([, nid]) => lives(fin.ops.get(nid)));
           return { ...ev, moves, views: moves.map(([, nid]) => TL.Engine.shown(fin.ops.get(nid))) };
         }
+        // 貼った線も、残ったものだけを最終的な見た目で貼る
+        if (ev.type === 'paste') return { ...ev, items: ev.items.filter((it) => lives(fin.ops.get(it.id))).map((it) => fin.ops.get(it.id).view || it) };
         return fin.ops.get(ev.id)?.view || ev;
       });
     }
@@ -48,7 +50,7 @@ TL.timelapse = (() => {
       const gap = prevEnd == null ? 0 : ev.t - prevEnd;
       if (prevEnd == null || gap > SESSION_GAP) sessions.push({ start: tau + (prevEnd == null ? 0 : Math.min(gap, gapCap)), real: ev.t });
       tau += Math.max(0, Math.min(gap, gapCap));
-      const dur = TL.isMark(ev) || (ev.type === 'screen' && ev.pts) ? TL.brushes.duration(ev) : 0; // 試し書きの線も引いた速さで見せる
+      const dur = TL.isMark(ev) || (ev.type === 'screen' && (ev.pts || ev.poly)) ? TL.brushes.duration(ev) : 0; // 試し書きの線も引いた速さで見せる
       items.push({ ev, start: tau, dur, alive: !ev.id || alive.has(ev.id) });
       tau += dur;
       prevEnd = (ev.t || 0) + dur;
@@ -69,7 +71,7 @@ TL.timelapse = (() => {
     let sum = 0, prevEnd = null;
     for (const ev of events) {
       if (!(ev.t > 0)) continue;
-      const dur = TL.isMark(ev) || (ev.type === 'screen' && ev.pts) ? TL.brushes.duration(ev) : 0;
+      const dur = TL.isMark(ev) || (ev.type === 'screen' && (ev.pts || ev.poly)) ? TL.brushes.duration(ev) : 0;
       if (prevEnd != null && !ev.full) { const gap = ev.t - prevEnd; if (gap > 0 && gap < IDLE) sum += gap; }
       t.push(ev.t); w.push(sum); d.push(dur);
       sum += dur;
@@ -118,7 +120,7 @@ TL.timelapse = (() => {
   // 描かれた範囲（消したものも含めて全ストロークの外接矩形）
   function contentRect(timeline, width, height, padRatio = 0.05) {
     let b = [Infinity, Infinity, -Infinity, -Infinity];
-    for (const ev of [...timeline.items.map((it) => it.ev), ...(timeline.moved || [])]) {
+    for (const ev of [...timeline.items.flatMap((it) => (it.ev.type === 'paste' ? it.ev.items : [it.ev])), ...(timeline.moved || [])]) {
       if (!TL.isMark(ev)) continue;
       const s = TL.brushes.strokeBounds(ev);
       if (!s) continue;

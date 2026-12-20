@@ -4,6 +4,8 @@
 //   ・枠の中をドラッグ → 移動 / 四隅のつまみ → 縦横比を保って拡大縮小（Shift で自由に）/ 辺のつまみ → 縦か横だけ
 //   ・「線の太さを変えない」がオンなら座標だけを動かす。オフなら太さも一緒に拡大縮小する
 //   ・「消す」か Delete キー → 選んだ線を消す（delete 操作として記録する）
+//   ・「複製」か ⌘D → 選んだ線の写しを少しずらして貼る。⌘C でコピーして ⌘V で描く先のレイヤーに貼ることもできる
+//     （paste 操作として記録する。main.js の copy・paste）
 //   ・「別のレイヤーへ」→ 選んだ線を、選んだレイヤーへ移す（relayer 操作として記録する）
 //   ・選んでいる間は、左の質感・色・太さ・濃さ・入り抜きに選んだ線の描き方が出て、変えるとその場で選んだ線に当たる
 //     （restyle 操作として記録する。main.js の applyStyle）。何本も選んだときは、みな同じ描き方の線のときだけ
@@ -440,6 +442,9 @@ TL.Selection = class Selection {
     if (targets.length) this.view.host.commit({ type: 'delete', id: TL.uid(), t: Date.now(), targets });
     return true;
   }
+
+  // コピーする線（いまの見た目）。消しゴムの跡は写さない（貼った先の絵まで消してしまうため）
+  clipItems() { return this.ops().filter((o) => !TL.brushes.BRUSHES[o.ev.brush]?.erase).map(TL.Engine.shown); }
 
   // 選んだ線を、レイヤー to へ移す。移したあとも、移した線を選んだままにする。
   // 元のレイヤーでその線に掛かっていた消しゴムは、写しを一緒に移す（消した部分が出てこないように）
