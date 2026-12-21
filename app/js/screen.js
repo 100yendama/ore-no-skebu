@@ -16,7 +16,7 @@
 window.TL = window.TL || {};
 
 TL.screen = (() => {
-  const UI0 = { tool: 'pen', sel: 0, tex: 'pencil', color: '#1d1f22', size: 4, opacity: 0.9, ti: 0, to: 0, stab: 50, active: null, layers: true, recent: '', name: '', pz: '', pzOn: -1 };
+  const UI0 = { tool: 'pen', sel: 0, tex: 'pencil', color: '#1d1f22', size: 4, opacity: 0.9, ti: 0, to: 0, stab: 50, active: null, layers: true, lo: false, recent: '', name: '', pz: '', pzOn: -1 };
   const TEX_OF = { pen: 'pen', pencil: 'pencil', soft: 'soft', marker: 'pen', charcoal: 'pencil' }; // 昔のブラシはいまの質感に読み替える
   const same = (a, b) => a === b || (typeof a === 'number' && typeof b === 'number' && Math.abs(a - b) < 1e-6);
   const lerp = (a, b, u) => a + (b - a) * u;
@@ -98,6 +98,7 @@ TL.screen = (() => {
         },
         rail: {
           tools: [...document.querySelectorAll('.tool')].map((b) => ({ id: b.dataset.tool, label: b.textContent.trim(), ...rel(b, rail) })),
+          layerOnly: { box: rel(q('#layer-only'), rail), label: rel(q('.layer-only span'), rail), text: q('.layer-only span').textContent },
           preview: rel(q('#btn-scratch'), rail),
           textures: [...document.querySelectorAll('.texture-btn')].map((b) => ({ id: b.dataset.texture, label: b.textContent, ...rel(b, rail) })),
           sliders: Object.fromEntries(['size', 'opacity', 'taper-in', 'taper-out', 'stabilizer'].map((id) => {
@@ -310,6 +311,7 @@ TL.screen = (() => {
     for (const k of Object.keys(sl)) if (has(k)) return { ui: 'slider', id: sl[k] };
     if (has('active')) return { ui: 'row', layer: ui.active };
     if (has('layers')) return { ui: 'layers-btn' };
+    if (has('lo')) return { ui: 'layer-only' };
     if (has('name')) return { ui: 'title' };
     return null;
   }
@@ -455,6 +457,7 @@ TL.screen = (() => {
         case 'preview': return c(this.railR(g.rail.preview));
         case 'preset': return c(this.presetR(tg.i, tg.st || this.S.uiAt(tg.start)));
         case 'undo': case 'redo': return c(this.barR(g.bar[tg.ui]));
+        case 'layer-only': return c(this.railR(g.rail.layerOnly.box));
         case 'layers-btn': return (tg.st || this.S.uiAt(tg.start)).layers ? this.stripCenter() : c(this.panelR(g.panel.head.close));
         case 'title': { const r = this.barR(g.bar.title); return [r.x + Math.min(r.w / 2, 60), r.y + r.h / 2]; }
         case 'scratch-close': case 'scratch-clear': {
@@ -632,6 +635,18 @@ TL.screen = (() => {
         if (on) this.rrect(ctx, r, 4, c.accentSoft);
         drawIcon(ctx, U.ICONS[{ pen: 'pen', eraser: 'eraser', fill: 'fill', line: 'line', ellipse: 'ellipse', select: 'lasso', hand: 'hand' }[t.id]], r.x + r.w / 2 - 10, r.y + 5, 20, col);
         this.text(ctx, t.label, r.x + r.w / 2, r.y + 5 + 20 + 2 + 6.5, { size: 10, align: 'center', color: col });
+      }
+      // いまのレイヤーだけ塗る・選ぶ（塗りつぶしと選択のときだけ押せる）
+      {
+        const lo = R.layerOnly, b = this.railR(lo.box), t = this.railR(lo.label), on = !!ui.lo;
+        ctx.save(); if (ui.tool !== 'fill' && ui.tool !== 'select') ctx.globalAlpha = 0.5;
+        this.rrect(ctx, { x: b.x + 0.5, y: b.y + 0.5, w: b.w - 1, h: b.h - 1 }, 2.5, on ? c.accent : '#fff', on ? c.accent : 'rgba(34,38,42,0.45)');
+        if (on) {
+          ctx.beginPath(); ctx.moveTo(b.x + b.w * 0.24, b.y + b.h * 0.52); ctx.lineTo(b.x + b.w * 0.43, b.y + b.h * 0.7); ctx.lineTo(b.x + b.w * 0.77, b.y + b.h * 0.32);
+          ctx.lineWidth = 1.8; ctx.strokeStyle = '#fff'; ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.stroke();
+        }
+        this.text(ctx, lo.text, t.x, t.y + t.h / 2, { size: 12, color: c.muted });
+        ctx.restore();
       }
       for (const y of R.blocks) this.hline(ctx, L.rail.x + 8, L.rail.x + L.rail.w - 8, L.rail.y + y);
       // 線の見本

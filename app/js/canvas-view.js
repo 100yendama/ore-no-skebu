@@ -499,7 +499,7 @@ TL.CanvasView = class CanvasView {
     if (!layer || x < 0 || y < 0 || x >= this.engine.width || y >= this.engine.height) return;
     if (!layer.visible) { this.host.notify('非表示のレイヤーには塗れません。目のアイコンで表示してから塗ってください。'); return; }
     this.canvas.setPointerCapture(e.pointerId);
-    const f = new TL.Fill(this.engine, layer.id, x, y), tool = this.host.tool();
+    const f = new TL.Fill(this.engine, layer.id, x, y, !!this.host.layerOnly?.()), tool = this.host.tool();
     this.fill = { id: e.pointerId, layer: layer.id, f, x0: e.clientX, cx: e.clientX, cy: e.clientY, gap: f.autoGap, gap0: f.autoGap, color: tool.color, opacity: tool.opacity, ev: null, stale: true };
     this._renderFill();
   }

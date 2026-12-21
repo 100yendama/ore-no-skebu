@@ -1,6 +1,7 @@
 // 選択：クリックした線、または囲んだ線を選んで、移動・拡大縮小・削除する。
 //   ・線をクリック → その1本だけを選ぶ（カーソルを近づけると、選ばれる線に色が付く）。同じ場所をもう一度クリックすると、下に重なった線に替わる
 //   ・ぐるっと囲む → 線の半分以上が囲みの中にある線を選ぶ（表示中の全レイヤーが対象）
+//   ・左の「いまのレイヤーだけ塗る・選ぶ」がオンなら、クリックでも囲んでも、いまのレイヤーの線だけを選ぶ
 //   ・枠の中をドラッグ → 移動 / 四隅のつまみ → 縦横比を保って拡大縮小（Shift で自由に）/ 辺のつまみ → 縦か横だけ
 //   ・「線の太さを変えない」がオンなら座標だけを動かす。オフなら太さも一緒に拡大縮小する
 //   ・「消す」か Delete キー → 選んだ線を消す（delete 操作として記録する）
@@ -47,6 +48,14 @@ TL.Selection = class Selection {
     return this.ids.map((id) => e.ops.get(id)).filter((o) => o && o.active && this._layerShown(o.ev.layer));
   }
 
+  // 選べる線のあるレイヤー（下から順）。「いまのレイヤーだけ」がオンなら、いまのレイヤーだけ
+  _scope() {
+    const e = this.engine;
+    if (!this.view.host.layerOnly?.()) return e.order;
+    const L = this.view.host.activeLayer?.();
+    return L ? [L.id] : [];
+  }
+
   _layerShown(id) {
     const L = this.engine.layers.get(id);
     return !!L && L.visible && this.engine.order.includes(id);
@@ -69,7 +78,7 @@ TL.Selection = class Selection {
     const xs = poly.map((p) => p[0]), ys = poly.map((p) => p[1]);
     const pb = [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
     const ids = [];
-    for (const id of e.order) {
+    for (const id of this._scope()) {
       const L = e.layers.get(id);
       if (!L.visible) continue;
       for (const o of TL.Engine.liveItems(L)) {
@@ -104,7 +113,7 @@ TL.Selection = class Selection {
   candidates(x, y, firstOnly = false) {
     const e = this.engine, s = this.view.view.s, tol = 8 / s;
     const found = [], above = [];  // above = すぐ近くにある、下を隠す線。上から順に調べて積む
-    for (const id of [...e.order].reverse()) {
+    for (const id of [...this._scope()].reverse()) {
       const L = e.layers.get(id);
       if (!L.visible) continue;
       const erasers = [];
@@ -417,7 +426,9 @@ TL.Selection = class Selection {
       this.lasso = null;
       if (poly.length >= 3) {
         const n = this._select(poly);
-        if (!n) this.view.host.notify('囲んだ中に線がありません。線をクリックするか、ぐるっと囲んでください。');
+        if (!n) this.view.host.notify(this.view.host.layerOnly?.()
+          ? '囲んだ中に、いまのレイヤーの線がありません。ほかのレイヤーの線も選ぶには、左の「いまのレイヤーだけ塗る・選ぶ」を外してください。'
+          : '囲んだ中に線がありません。線をクリックするか、ぐるっと囲んでください。');
       }
       this.view.redraw();
       return;

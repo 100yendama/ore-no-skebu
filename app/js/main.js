@@ -247,6 +247,7 @@
     prefs: { draw: { size: 4, opacity: 0.9 }, eraser: { size: 28 } },
     active: null,
     layersOpen: true,
+    layerOnly: false, // 塗りつぶしと選択を、いまのレイヤーの線だけに効かせる（左の欄のチェックボックス）
 
     init() {
       try {
@@ -268,6 +269,7 @@
         if (p && Array.isArray(p.list)) this.presets = { list: p.list.filter(validPreset).slice(0, PRESET_MAX), on: p.on ?? null, orig: validPreset(p.orig) ? p.orig : null };
       } catch (_) { /* 空のまま */ }
       this.tool.taper = [taperPx(this.taperUI.in), taperPx(this.taperUI.out)];
+      this.layerOnly = localStorage.getItem('tl.layerOnly') === '1';
       const stab = localStorage.getItem('tl.stabilizer');
       if (stab !== null && +stab >= 0 && +stab <= 100) this.stabUI = +stab;
 
@@ -275,6 +277,7 @@
         tool: () => this.tool,
         smoothing: () => stabSigma(this.stabUI),
         activeLayer: () => this.engine?.layers.get(this.active),
+        layerOnly: () => this.layerOnly,
         commit: (ev) => this.commit(ev),
         pickColor: (hex) => this.pickColor(hex),
         notify,
@@ -364,6 +367,14 @@
       tools.append(el('button', { class: 'tool', 'data-tool': 'line', title: '直線（L）：押したまま動かして離すか、始まりと終わりをクリックすると、まっすぐな線を引きます\nほぼ横・ほぼ縦の線は、まっすぐ横・縦にそろえます。押したまま動かすとき Shift を押していると 45° ごとにそろえます\nShift を押しながらカーソルを動かすと、クリックしなくても引けます（Shift を押したところから離したところまで）', 'aria-label': '直線', onclick: () => this.setTool('line') }, [icon('line'), el('span', { class: 'tool-label', text: '直線' })]));
       tools.append(el('button', { class: 'tool', 'data-tool': 'ellipse', title: '円（O）：押したまま動かして離すか、2か所をクリックすると、その2点を角とする四角に収まる円を描きます\nほぼ丸いときは、まん丸にそろえます。押したまま動かすとき Shift を押していると必ずまん丸になります\nShift を押しながらカーソルを動かすと、クリックしなくても描けます（Shift を押したところから離したところまで）', 'aria-label': '円', onclick: () => this.setTool('ellipse') }, [icon('ellipse'), el('span', { class: 'tool-label', text: '円' })]));
       tools.append(el('button', { class: 'tool', 'data-tool': 'select', title: '選択（S）：線をクリックするか囲んで選び、移動・拡大縮小・複製・削除\nShift を押しながらカーソルを動かすと、クリックしなくても囲んだり動かしたりできます', 'aria-label': '選択', onclick: () => this.setTool('select') }, [icon('lasso'), el('span', { class: 'tool-label', text: '選択' })]));
+
+      $('#layer-only').addEventListener('change', (e) => {
+        this.layerOnly = e.target.checked;
+        localStorage.setItem('tl.layerOnly', this.layerOnly ? '1' : '0');
+        this.view.sel.hoverId = null;
+        this.view.redraw();
+        this.syncRail();
+      });
 
       $('#textures').replaceChildren(...TEXTURES.map((t) => el('button', {
         class: 'texture-btn', 'data-texture': t.id, title: `${t.label}（${t.key}）`, text: t.label,
@@ -778,6 +789,8 @@
 
     syncRail() {
       document.querySelectorAll('.tool').forEach((b) => b.setAttribute('aria-pressed', b.dataset.tool === this.tool.id));
+      $('#layer-only').checked = this.layerOnly;
+      $('#layer-only').disabled = this.tool.id !== 'fill' && this.tool.id !== 'select';
       // 線を選んでいる間は、選んだ線の描き方を出す（ss）。描き方が混ざっているときは、質感・太さ・濃さは変えられない
       const ss = this.selStyle(), line = ss?.pts;
       const color = ss ? ss.color : this.tool.color, size = ss ? ss.size : this.tool.size, op = ss ? ss.opacity : this.tool.opacity;
@@ -938,7 +951,7 @@
       return {
         tool: t.id, sel, tex: line ? TEX_OF[ss.brush] || 'pen' : this.texture, color: ss ? ss.color : t.color,
         size: line ? ss.size : t.size, opacity: Math.round((ss ? ss.opacity : t.opacity) * 100) / 100,
-        ti: tp ? tp[0] : this.taperUI.in, to: tp ? tp[1] : this.taperUI.out, stab: this.stabUI, active: this.active, layers: this.layersOpen,
+        ti: tp ? tp[0] : this.taperUI.in, to: tp ? tp[1] : this.taperUI.out, stab: this.stabUI, active: this.active, layers: this.layersOpen, lo: this.layerOnly,
         recent: this.recent.map((r) => r.c).join(' '), name: this.doc?.name || '',
         ...this.presetUI(),
       };

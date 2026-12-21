@@ -14,16 +14,23 @@ TL.Fill = class Fill {
   static DUR = 450;    // タイムラプスで塗り広がる時間（ms）
   static MAX = 1.8e6;  // 範囲を探すときの画素数の上限。大きい紙では縮めた絵で探し、輪郭を元の大きさに戻す（線の下に潜り込ませるので縁は荒れない）
 
-  // engine の今の絵の (x, y) から塗る準備をする。layerId は塗る先のレイヤー
-  constructor(engine, layerId, x, y) {
+  // engine の今の絵の (x, y) から塗る準備をする。layerId は塗る先のレイヤー。
+  // only なら、塗る先のレイヤーの線だけで囲まれた範囲を探す（ほかのレイヤーの線は見ない）
+  constructor(engine, layerId, x, y, only = false) {
     const k = this.k = Math.min(1, Math.sqrt(Fill.MAX / (engine.width * engine.height))); // 計算用の px / 絵の px
     const w = this.w = Math.ceil(engine.width * k), h = this.h = Math.ceil(engine.height * k), n = w * h;
     this.sx = Math.max(0, Math.min(w - 1, Math.floor(x * k))); this.sy = Math.max(0, Math.min(h - 1, Math.floor(y * k)));
     const seed = this.seed = this.sy * w + this.sx;
-    this.diff = Fill._diff(Fill._pixels(engine, engine.order, k, w, h), seed, n);
-    // 塗る先より下のレイヤーにある線は、塗りで隠してしまわないよう区別する
-    const below = engine.order.slice(0, engine.order.indexOf(layerId)).filter((id) => engine.layers.get(id).visible);
-    this.below = below.length ? Fill._diff(Fill._pixels(engine, below, k, w, h), seed, n) : null;
+    if (only) {
+      // 紙の色に重ねず透明のまま比べる（紙と同じ色の線も、レイヤーの濃さを下げた線も見分けられるように）
+      this.diff = Fill._diffAlpha(Fill._pixels(engine, [layerId], k, w, h, false), seed, n);
+      this.below = null; // ほかのレイヤーの線は気にしない
+    } else {
+      this.diff = Fill._diff(Fill._pixels(engine, engine.order, k, w, h), seed, n);
+      // 塗る先より下のレイヤーにある線は、塗りで隠してしまわないよう区別する
+      const below = engine.order.slice(0, engine.order.indexOf(layerId)).filter((id) => engine.layers.get(id).visible);
+      this.below = below.length ? Fill._diff(Fill._pixels(engine, below, k, w, h), seed, n) : null;
+    }
 
     const D = this.D = new Uint16Array(n);
     for (let i = 0; i < n; i++) D[i] = this.diff[i] >= Fill.TOL ? 0 : 60000;
@@ -36,16 +43,16 @@ TL.Fill = class Fill {
     this.dE = new Uint16Array(n);
   }
 
-  static _pixels(engine, ids, k, w, h) {
+  // paper が false なら紙の色を敷かず、レイヤーの濃さも掛けない（そのレイヤーの線だけを透明の上に）
+  static _pixels(engine, ids, k, w, h, paper = true) {
     const c = TL.makeCanvas(w, h), ctx = c.getContext('2d');
-    ctx.fillStyle = engine.bg;
-    ctx.fillRect(0, 0, w, h);
+    if (paper) { ctx.fillStyle = engine.bg; ctx.fillRect(0, 0, w, h); }
     ctx.scale(k, k);
     ctx.imageSmoothingQuality = 'high';
     for (const id of ids) {
       const L = engine.layers.get(id);
       if (!L.visible) continue;
-      ctx.globalAlpha = L.opacity;
+      ctx.globalAlpha = paper ? L.opacity : 1;
       ctx.drawImage(L.canvas, 0, 0);
     }
     return ctx.getImageData(0, 0, c.width, c.height).data;
@@ -54,6 +61,16 @@ TL.Fill = class Fill {
   static _diff(px, seed, n) {
     const out = new Uint8Array(n), r = px[seed * 4], g = px[seed * 4 + 1], b = px[seed * 4 + 2];
     for (let i = 0, j = 0; i < n; i++, j += 4) out[i] = Math.max(Math.abs(px[j] - r), Math.abs(px[j + 1] - g), Math.abs(px[j + 2] - b));
+    return out;
+  }
+
+  // 透明を含む絵の差：濃さの差と、濃さを掛けた色の差の大きいほう（透明なところの色は見ない）
+  static _diffAlpha(px, seed, n) {
+    const out = new Uint8Array(n), j0 = seed * 4, a0 = px[j0 + 3], r = px[j0] * a0, g = px[j0 + 1] * a0, b = px[j0 + 2] * a0;
+    for (let i = 0, j = 0; i < n; i++, j += 4) {
+      const a = px[j + 3];
+      out[i] = Math.max(Math.abs(a - a0), (Math.max(Math.abs(px[j] * a - r), Math.abs(px[j + 1] * a - g), Math.abs(px[j + 2] * a - b)) / 255) | 0);
+    }
     return out;
   }
 
