@@ -103,7 +103,7 @@ TL.CanvasView = class CanvasView {
     this.work = TL.makeCanvas(engine.width, engine.height);    // 消しゴム用のレイヤー作業コピー
     this.tail = TL.makeCanvas(engine.width, engine.height, true);    // 抜きのかかる末尾（毎フレーム描き直す）
     this.sharp.reset();
-    this.sel.ids = []; this.sel.lasso = null; this.sel.drag = null; this.sel.press = null; this.sel.hoverId = null; this.sel.lastPick = null; this.overrides = null; this.sel.ver = -1; this.sel.prep = null;
+    this.sel.ids = []; this.sel.lasso = null; this.sel.drag = null; this.sel.press = null; this.sel.hoverId = null; this.sel.lastPick = null; this.sel.pivot = null; this.overrides = null; this.sel.ver = -1; this.sel.prep = null;
     this.fit();
   }
 
@@ -200,7 +200,8 @@ TL.CanvasView = class CanvasView {
     ctx.setTransform(d, 0, 0, d, 0, 0);
     this.sel.drawOnScreen(ctx);
     if (this.fill) this._drawFillGuide(ctx);
-    this.host.placeSelectionBar?.(this.sel.active && !this.sel.drag ? this.sel.screenBox() : null);
+    const sb = this.sel.active && !this.sel.drag ? this.sel.screenBox() : null;
+    this.host.placeSelectionBar?.(sb, sb && this.sel.outerBox(sb));
     // 表示位置が変わったら知らせる（タイムラプスの「画面全体」のための記録）
     const vk = `${s}|${x}|${y}|${this.cw}|${this.ch}`;
     if (vk !== this._viewKey) { this._viewKey = vk; this.host.onView?.(); }
@@ -405,7 +406,7 @@ TL.CanvasView = class CanvasView {
       this.selPointer = e.pointerId;
       this.sel.down(...k.doc, k.px, k.py);
     }
-    // Shift で選んでいる間の Shift は「押している」の代わりなので、つまみの縦横比の解除には使わない
+    // Shift で選んでいる間の Shift は「押している」の代わりなので、つまみの縦横比の解除や、角度をそろえるのには使わない
     if (this.selPointer === e.pointerId) { this.sel.move(...this.hover || this.toDoc(e.clientX, e.clientY), e.shiftKey && !k?.started); return; }
     if (this.host.tool().id === 'fill' && !this.spaceDown) this.canvas.style.cursor = 'crosshair';
     if (this.host.tool().id === 'select' && !this.spaceDown) {

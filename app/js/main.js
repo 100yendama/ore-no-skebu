@@ -281,7 +281,7 @@
         commit: (ev) => this.commit(ev),
         pickColor: (hex) => this.pickColor(hex),
         notify,
-        placeSelectionBar: (sb) => this.placeSelectionBar(sb),
+        placeSelectionBar: (sb, out) => this.placeSelectionBar(sb, out),
         onSelection: () => this.syncRail(),
         onZoom: () => { this.syncZoom(); this.drawStrokePreview(); },
         onView: () => this.noteView?.(),
@@ -366,7 +366,7 @@
       tools.append(el('button', { class: 'tool', 'data-tool': 'fill', title: '塗りつぶし（F）：線で囲まれたところを押すと塗ります\n押したまま左右に動かすと、どのくらいのすき間まで閉じているとみなすかが変わります', 'aria-label': '塗りつぶし', onclick: () => this.setTool('fill') }, [icon('fill'), el('span', { class: 'tool-label', text: '塗りつぶし' })]));
       tools.append(el('button', { class: 'tool', 'data-tool': 'line', title: '直線（L）：押したまま動かして離すか、始まりと終わりをクリックすると、まっすぐな線を引きます\nほぼ横・ほぼ縦の線は、まっすぐ横・縦にそろえます。押したまま動かすとき Shift を押していると 45° ごとにそろえます\nShift を押しながらカーソルを動かすと、クリックしなくても引けます（Shift を押したところから離したところまで）', 'aria-label': '直線', onclick: () => this.setTool('line') }, [icon('line'), el('span', { class: 'tool-label', text: '直線' })]));
       tools.append(el('button', { class: 'tool', 'data-tool': 'ellipse', title: '円（O）：押したまま動かして離すか、2か所をクリックすると、その2点を角とする四角に収まる円を描きます\nほぼ丸いときは、まん丸にそろえます。押したまま動かすとき Shift を押していると必ずまん丸になります\nShift を押しながらカーソルを動かすと、クリックしなくても描けます（Shift を押したところから離したところまで）', 'aria-label': '円', onclick: () => this.setTool('ellipse') }, [icon('ellipse'), el('span', { class: 'tool-label', text: '円' })]));
-      tools.append(el('button', { class: 'tool', 'data-tool': 'select', title: '選択（S）：線をクリックするか囲んで選び、移動・拡大縮小・複製・削除\nShift を押しながらカーソルを動かすと、クリックしなくても囲んだり動かしたりできます', 'aria-label': '選択', onclick: () => this.setTool('select') }, [icon('lasso'), el('span', { class: 'tool-label', text: '選択' })]));
+      tools.append(el('button', { class: 'tool', 'data-tool': 'select', title: '選択（S）：線をクリックするか囲んで選び、移動・拡大縮小・回転・複製・削除\nShift を押しながらカーソルを動かすと、クリックしなくても囲んだり動かしたりできます', 'aria-label': '選択', onclick: () => this.setTool('select') }, [icon('lasso'), el('span', { class: 'tool-label', text: '選択' })]));
 
       $('#layer-only').addEventListener('change', (e) => {
         this.layerOnly = e.target.checked;
@@ -431,7 +431,7 @@
       if (this.tool.id === 'select' && id !== 'select') this.view?.sel.clear();
       if (id === 'select' && this.tool.id !== 'select' && !this._selectHinted) {
         this._selectHinted = true;
-        notify('線をクリックすると1本だけ、ぐるっと囲むとまとめて選べます。枠の中をドラッグで移動、つまみで拡大縮小できます。', 6000);
+        notify('線をクリックすると1本だけ、ぐるっと囲むとまとめて選べます。枠の中をドラッグで移動、つまみで拡大縮小、丸い矢印のつまみで回せます。', 6000);
       }
       if (id === 'fill' && this.tool.id !== 'fill' && !this._fillHinted) {
         this._fillHinted = true;
@@ -610,7 +610,8 @@
       menu.classList.toggle('up', bb.bottom + 4 + menu.offsetHeight > st.bottom - 4 && bb.top - st.top > bb.bottom - st.top - bb.height);
     },
 
-    placeSelectionBar(sb) {
+    // sb = 選択の枠、out = 枠と回すつまみを合わせた範囲（つまみに重ねないように、この外へ置く）
+    placeSelectionBar(sb, out) {
       const bar = $('#sel-bar');
       if (!bar) return;
       if (!sb) { bar.hidden = true; $('#sel-menu').hidden = true; return; }
@@ -620,8 +621,8 @@
       $('#sel-move').title = one ? 'レイヤーを追加すると、選んだ線を移せます' : '選んだ線を別のレイヤーへ移す';
       const st = $('#stage'), W = st.clientWidth, H = st.clientHeight;
       const bw = bar.offsetWidth, bh = bar.offsetHeight;
-      let left = (sb[0] + sb[2]) / 2 - bw / 2, top = sb[3] + 12;
-      if (top + bh > H - 8) top = sb[1] - bh - 12;       // 下に入らなければ上に
+      let left = (sb[0] + sb[2]) / 2 - bw / 2, top = out[3] + 12;
+      if (top + bh > H - 8) top = out[1] - bh - 12;      // 下に入らなければ上に
       if (top < 8) top = Math.min(H - bh - 8, sb[3] - bh - 8); // 上にも入らなければ枠の内側下端
       left = Math.max(8, Math.min(W - bw - 8, left));
       bar.style.transform = `translate(${Math.round(left)}px, ${Math.round(top)}px)`;

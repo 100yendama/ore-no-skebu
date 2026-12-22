@@ -249,7 +249,8 @@ TL.screen = (() => {
             if (s) b = [Math.min(b[0], s[0]), Math.min(b[1], s[1]), Math.max(b[2], s[2]), Math.max(b[3], s[3])];
           }
           if (isFinite(b[0])) {
-            let p = [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2];
+            const turned = ev.m && (ev.m[1] !== 0 || ev.m[0] < 0); // 回したときは、枠の上のつまみを動かしたように見せる
+            let p = [(b[0] + b[2]) / 2, turned ? b[1] : (b[1] + b[3]) / 2];
             if (ev.m) p = [ev.m[0] * p[0] + ev.m[2] * p[1] + ev.m[4], ev.m[1] * p[0] + ev.m[3] * p[1] + ev.m[5]];
             this.targets.push({ start, kind: 'stage', p });
           }

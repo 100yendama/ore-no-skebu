@@ -1,8 +1,9 @@
-// 選択：クリックした線、または囲んだ線を選んで、移動・拡大縮小・削除する。
+// 選択：クリックした線、または囲んだ線を選んで、移動・拡大縮小・回転・削除する。
 //   ・線をクリック → その1本だけを選ぶ（カーソルを近づけると、選ばれる線に色が付く）。同じ場所をもう一度クリックすると、下に重なった線に替わる
 //   ・ぐるっと囲む → 線の半分以上が囲みの中にある線を選ぶ（表示中の全レイヤーが対象）
 //   ・左の「いまのレイヤーだけ塗る・選ぶ」がオンなら、クリックでも囲んでも、いまのレイヤーの線だけを選ぶ
 //   ・枠の中をドラッグ → 移動 / 四隅のつまみ → 縦横比を保って拡大縮小（Shift で自由に）/ 辺のつまみ → 縦か横だけ
+//   ・枠の上の丸い矢印のつまみ → まん中を軸に回す（ほぼ 90° ごとにそろえる。Shift で 15° ごと）
 //   ・「線の太さを変えない」がオンなら座標だけを動かす。オフなら太さも一緒に拡大縮小する
 //   ・「消す」か Delete キー → 選んだ線を消す（delete 操作として記録する）
 //   ・「複製」か ⌘D → 選んだ線の写しを少しずらして貼る。⌘C でコピーして ⌘V で描く先のレイヤーに貼ることもできる
@@ -26,6 +27,7 @@ TL.Selection = class Selection {
     this.press = null;      // 押している間 { x, y, px, py, moved }。ほとんど動かさずに離したらクリックとみなす
     this.hoverId = null;    // いまクリックしたら選ばれる線
     this.lastPick = null;   // 最後にクリックで選んだ場所と時刻 { px, py, t }
+    this.pivot = null;      // 最後に回したときの軸 { rev, x, y }。続けて回すときは同じ軸を使う（枠のまん中は回すたびに少し動くので、戻しても元の場所に戻らなくなる）
   }
 
   get engine() { return this.view.engine; }
@@ -97,6 +99,7 @@ TL.Selection = class Selection {
 
   _setIds(ids) {
     this.ids = ids;
+    this.pivot = null;
     this.ver = this.engine.rev;
     this._buildMask();
     this.view.host.onSelection?.(this);
@@ -233,8 +236,8 @@ TL.Selection = class Selection {
   // ボタンを押さずにカーソルを動かしたとき：いまクリックしたら選ばれる線を覚えておき、色を付けて見せる
   hover(x, y, px, py) {
     const h = this.active ? this.hit(px, py) : null;
-    const id = (h && h !== 'move') || (this.active && this._nearLastPick(px, py)) ? null : this.candidates(x, y, true)[0] ?? null;
-    this.hoverId = this.ids.length === 1 && this.ids[0] === id ? null : id;
+    const id = (h && h !== 'move' && h !== 'rotate') || (this.active && this._nearLastPick(px, py)) ? null : this.candidates(x, y, true)[0] ?? null;
+    this.hoverId = (h === 'rotate' ? this.ids.includes(id) : this.ids.length === 1 && this.ids[0] === id) ? null : id;
   }
 
   // 線の点（メッシュは三角形の重心）を順に渡す。max を超える分は等間隔に間引く
@@ -345,7 +348,7 @@ TL.Selection = class Selection {
   screenBox() {
     const b = this.box();
     if (!b) return null;
-    const m = this.drag?.m;
+    const m = this.drag?.kind === 'rotate' ? null : this.drag?.m; // 回している間は元の枠を返し、描くときに枠ごと回す
     const tp = (x, y) => (m ? [m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]] : [x, y]);
     const [x0, y0] = tp(b[0], b[1]), [x1, y1] = tp(b[2], b[3]);
     const { s, x, y } = this.view.view;
@@ -363,7 +366,26 @@ TL.Selection = class Selection {
     return [x, y];
   }
 
-  // 画面座標 (px, py) に何があるか：つまみ名 / 'move' / null
+  static ROT_GAP = 28;   // 枠から回すつまみのまん中までの距離（画面の px）
+  static ROT_R = 11;     // 回すつまみの半径（画面の px）
+
+  // 回すつまみの位置。ふだんは枠の上。上が画面の外になるときは、枠が大きければ枠の内側の上、小さければ枠の下に出す
+  rotatePos(sb) {
+    const { ROT_GAP: G, ROT_R: R } = Selection, x = (sb[0] + sb[2]) / 2;
+    if (sb[1] - G - R < 4) {
+      if (sb[3] - sb[1] >= 140 && sb[1] + G - R >= 4) return [x, sb[1] + G];
+      if (sb[3] + G + R <= this.view.ch - 4) return [x, sb[3] + G];
+    }
+    return [x, sb[1] - G];
+  }
+
+  // 操作バーを置くときに避ける範囲（枠と回すつまみ）
+  outerBox(sb) {
+    const y = this.rotatePos(sb)[1], R = Selection.ROT_R;
+    return [sb[0], Math.min(sb[1], y - R), sb[2], Math.max(sb[3], y + R)];
+  }
+
+  // 画面座標 (px, py) に何があるか：つまみ名 / 'rotate' / 'move' / null
   hit(px, py) {
     const sb = this.screenBox();
     if (!sb) return null;
@@ -371,11 +393,13 @@ TL.Selection = class Selection {
       const [hx, hy] = this.handlePos(sb, h);
       if (Math.abs(px - hx) <= 9 && Math.abs(py - hy) <= 9) return h;
     }
+    const [rx, ry] = this.rotatePos(sb);
+    if (Math.hypot(px - rx, py - ry) <= Selection.ROT_R + 3) return 'rotate';
     if (px >= sb[0] && px <= sb[2] && py >= sb[1] && py <= sb[3]) return 'move';
     return null;
   }
 
-  static CURSORS = { nw: 'nwse-resize', se: 'nwse-resize', ne: 'nesw-resize', sw: 'nesw-resize', n: 'ns-resize', s: 'ns-resize', e: 'ew-resize', w: 'ew-resize', move: 'move' };
+  static CURSORS = { nw: 'nwse-resize', se: 'nwse-resize', ne: 'nesw-resize', sw: 'nesw-resize', n: 'ns-resize', s: 'ns-resize', e: 'ew-resize', w: 'ew-resize', move: 'move', rotate: 'grab' };
 
   cursorAt(px, py) {
     const h = this.active ? this.hit(px, py) : null;
@@ -404,7 +428,7 @@ TL.Selection = class Selection {
       const [lx, ly] = this.lasso.at(-1);
       if (Math.hypot(x - lx, y - ly) * this.view.view.s >= 2) this.lasso.push([x, y]);
     } else if (this.drag) {
-      this.drag.m = this._matrix(x, y, shift);
+      this.drag.m = this._matrix(x, y, shift).map((v) => Math.round(v * 1e7) / 1e7); // 動かしている間も、記録するのと同じ値で描く
       this._renderPreview();
     }
     this.view.redraw();
@@ -417,7 +441,9 @@ TL.Selection = class Selection {
       const kind = this.drag?.kind;
       this.lasso = null;
       this._endDrag();
-      if (!kind || kind === 'move') this._pickAt(pr);
+      // 回すつまみは枠の外にもあるので、下に隠れた別の線をクリックで選べるようにする（選んでいる線の上なら、選択を崩さない）
+      const under = kind === 'rotate' ? this.candidates(pr.x, pr.y, true)[0] : null;
+      if (!kind || kind === 'move' || (under && !this.ids.includes(under))) this._pickAt(pr);
       this.view.redraw();
       return;
     }
@@ -434,11 +460,12 @@ TL.Selection = class Selection {
       return;
     }
     if (this.drag) {
-      const m = this.drag.m, ids = this.ops().map((o) => o.ev.id);
+      const { m, kind, pivot } = this.drag, ids = this.ops().map((o) => o.ev.id);
       this._endDrag();
-      const identity = Math.abs(m[0] - 1) < 1e-6 && Math.abs(m[3] - 1) < 1e-6 && Math.abs(m[4]) < 1e-3 && Math.abs(m[5]) < 1e-3;
+      const identity = Math.abs(m[0] - 1) < 1e-6 && Math.abs(m[3] - 1) < 1e-6 && Math.abs(m[1]) < 1e-6 && Math.abs(m[2]) < 1e-6 && Math.abs(m[4]) < 1e-3 && Math.abs(m[5]) < 1e-3;
       if (!identity && ids.length) {
-        this.view.host.commit({ type: 'transform', id: TL.uid(), t: Date.now(), targets: ids, m: m.map((v) => Math.round(v * 1e5) / 1e5), keepWidth: this.keepWidth });
+        this.view.host.commit({ type: 'transform', id: TL.uid(), t: Date.now(), targets: ids, m, keepWidth: kind === 'rotate' || this.keepWidth });
+        if (kind === 'rotate') this.pivot = { rev: this.engine.rev, x: pivot[0], y: pivot[1] };
       }
       this.sync();
       this.view.redraw();
@@ -553,7 +580,9 @@ TL.Selection = class Selection {
     const box = this.box();
     if (!box) return;
     const prep = this._prepare();
-    this.drag = { kind, sx: x, sy: y, box, m: [1, 0, 0, 1, 0, 0], layers: prep.layers, exact: prep.cost < 24 };
+    const pv = this.pivot?.rev === this.engine.rev ? this.pivot : null;
+    const pivot = pv ? [pv.x, pv.y] : [(box[0] + box[2]) / 2, (box[1] + box[3]) / 2];
+    this.drag = { kind, sx: x, sy: y, box, pivot, angle: 0, m: [1, 0, 0, 1, 0, 0], layers: prep.layers, exact: prep.cost < 24 };
     this._renderPreview();
   }
 
@@ -565,6 +594,17 @@ TL.Selection = class Selection {
   _matrix(x, y, shift) {
     const { kind, sx, sy, box } = this.drag;
     if (kind === 'move') return [1, 0, 0, 1, x - sx, y - sy];
+    if (kind === 'rotate') {
+      const [cx, cy] = this.drag.pivot, step = shift ? Math.PI / 12 : Math.PI / 2;
+      let a = Math.atan2(y - cy, x - cx) - Math.atan2(sy - cy, sx - cx);
+      a = Math.atan2(Math.sin(a), Math.cos(a)); // −180°〜180° に直す
+      const near = Math.round(a / step) * step;
+      // ほぼ 90°・180° は直線と同じくそろえる。0° のまわりはそろえない（ほんの少しだけ傾けたいことがあるため）
+      if (shift || (near && Math.abs(a - near) <= (TL.shapes.SNAP_DEG * Math.PI) / 180)) a = near;
+      this.drag.angle = a;
+      const c = Math.cos(a), s = Math.sin(a);
+      return [c, s, -s, c, cx - c * cx + s * cy, cy - s * cx - c * cy];
+    }
     // つまみは線の端より少し外にあるので、その分を引く（引かないと、つかんだ瞬間に大きさが飛ぶ）
     // 反対側の辺・角を固定して伸び縮みさせる
     const ax = kind.includes('w') ? box[2] : kind.includes('e') ? box[0] : (box[0] + box[2]) / 2;
@@ -589,7 +629,7 @@ TL.Selection = class Selection {
     const d = this.drag, e = this.engine, m = d.m;
     const overrides = new Map();
     const x = [{ m, keepWidth: this.keepWidth }];
-    // 移動だけなら画像をずらすだけで正確。拡大縮小で線が多いときは画像を伸び縮みさせて近似する
+    // 移動だけなら画像をずらすだけで正確。拡大縮小や回転で線が多いときは画像を伸び縮みさせて（回して）近似する
     const exact = d.exact && d.kind !== 'move';
     for (const [id, { base, selc, tmp, mine }] of d.layers) {
       const ctx = tmp.getContext('2d');
@@ -647,6 +687,11 @@ TL.Selection = class Selection {
     }
     const sb = this.active && this.screenBox();
     if (!sb) return;
+    ctx.save();
+    if (this.drag?.kind === 'rotate') { // 枠とつまみも一緒に回して見せる
+      const [cx, cy] = this.drag.pivot, X = cx * s + x, Y = cy * s + y;
+      ctx.translate(X, Y); ctx.rotate(this.drag.angle); ctx.translate(-X, -Y);
+    }
     ctx.lineWidth = 1; ctx.setLineDash([5, 4]);
     ctx.strokeStyle = '#2f7fa8';
     ctx.strokeRect(sb[0] + 0.5, sb[1] + 0.5, sb[2] - sb[0], sb[3] - sb[1]);
@@ -658,5 +703,25 @@ TL.Selection = class Selection {
       ctx.fillStyle = '#fff'; ctx.fill();
       ctx.lineWidth = 1.5; ctx.strokeStyle = '#2f7fa8'; ctx.stroke();
     }
+    this._drawRotateHandle(ctx, sb);
+    ctx.restore();
+  }
+
+  // 回すつまみ：枠とつないだ白い丸の中に、丸い矢印を描く
+  _drawRotateHandle(ctx, sb) {
+    const [x, y] = this.rotatePos(sb), R = Selection.ROT_R, below = y > sb[3];
+    ctx.lineWidth = 1.5; ctx.strokeStyle = '#2f7fa8';
+    ctx.beginPath();
+    if (below) { ctx.moveTo(x, sb[3] + 5); ctx.lineTo(x, y - R); }
+    else if (y < sb[1]) { ctx.moveTo(x, sb[1] - 5); ctx.lineTo(x, y + R); }
+    else { ctx.moveTo(x, sb[1] + 5); ctx.lineTo(x, y - R); }
+    ctx.stroke();
+    ctx.beginPath(); ctx.arc(x, y, R, 0, Math.PI * 2);
+    ctx.fillStyle = '#fff'; ctx.fill(); ctx.stroke();
+    // 右上が開いた円弧と、その先の矢じり
+    const r = 5, a = -Math.PI * 0.1, hx = x + r * Math.cos(a), hy = y + r * Math.sin(a);
+    ctx.lineCap = ctx.lineJoin = 'round';
+    ctx.beginPath(); ctx.arc(x, y, r, Math.PI * 0.35, a + Math.PI * 2); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(hx - 3.6, hy - 0.6); ctx.lineTo(hx + 0.3, hy + 0.6); ctx.lineTo(hx + 1.6, hy - 3.4); ctx.stroke();
   }
 };
